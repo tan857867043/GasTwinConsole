@@ -119,7 +119,7 @@ try {
       st.shot = path.join(dir, `r${round}-${id}-${st.timeout ? 'timeout' : 'done'}.jpg`);
       fs.writeFileSync(st.shot, Buffer.from(shot.result.data, 'base64'));
     }
-    log(`[r${round}] ${id}: elapsed=${st.elapsedMs}ms detail=${st.detailMs} scene=${st.sceneMs} loaded=${st.loadedMs} holo=${st.holoMs} skelHide=${st.skelHideMs} timeout=${st.timeout} src=${st.timing && st.timing.source} cache=${st.timing && st.timing.cache} build=${st.timing && st.timing.buildMs} probe=${st.timing && st.timing.probeMs}`);
+    log(`[r${round}] ${id}: elapsed=${st.elapsedMs}ms detail=${st.detailMs} scene=${st.sceneMs} loaded=${st.loadedMs} holo=${st.holoMs} skelHide=${st.skelHideMs} timeout=${st.timeout} src=${st.timing && st.timing.source} cache=${st.timing && st.timing.cache} build=${st.timing && st.timing.buildMs} probe=${st.timing && st.timing.probeMs} apply=${st.timing && st.timing.applyMs} warm=${st.timing && st.timing.prof && st.timing.prof.warm ? (st.timing.prof.warm.ms+'ms/'+st.timing.prof.warm.chunks+'c/peak'+st.timing.prof.warm.peakMs) : '-'} holo=${st.timing && st.timing.prof && st.timing.prof.holo ? st.timing.prof.holo.totalMs + 'ms(c' + st.timing.prof.holo.compileMs + ')' : '-'}`);
     return st;
   }
   async function back() {
@@ -167,7 +167,7 @@ try {
   for (const id of STATIONS) {
     const rows = report.timeline.filter(x => x.id === id);
     report.stations.push({
-      id, rounds: rows.map(x => ({ round: x.round, loadedMs: x.loadedMs, sceneMs: x.sceneMs, detailMs: x.detailMs, holoMs: x.holoMs, elapsedMs: x.elapsedMs, timeout: x.timeout, source: x.timing && x.timing.source, cache: x.timing && x.timing.cache, buildMs: x.timing && x.timing.buildMs, probeMs: x.timing && x.timing.probeMs, assetMiss: x.lastWv && x.lastWv.inc }))
+      id, rounds: rows.map(x => ({ round: x.round, loadedMs: x.loadedMs, sceneMs: x.sceneMs, detailMs: x.detailMs, holoMs: x.holoMs, elapsedMs: x.elapsedMs, timeout: x.timeout, source: x.timing && x.timing.source, cache: x.timing && x.timing.cache, buildMs: x.timing && x.timing.buildMs, probeMs: x.timing && x.timing.probeMs, applyMs: x.timing && x.timing.applyMs, holoMs2: x.timing && x.timing.holoMs, prof: x.timing && x.timing.prof ? { holo: x.timing.prof.holo, warm: x.timing.prof.warm ? { ms: x.timing.prof.warm.ms, chunks: x.timing.prof.warm.chunks, peakMs: x.timing.prof.warm.peakMs, chunkMs: (x.timing.prof.warm.chunkMs||[]).slice(0,8), groups: x.timing.prof.warm.groups } : null } : null, assetMiss: x.lastWv && x.lastWv.inc }))
     });
   }
   report.ok = true;

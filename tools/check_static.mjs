@@ -2,6 +2,7 @@
 // 用法：node tools/check_static.mjs
 import fs from 'fs';
 import path from 'path';
+import crypto from 'crypto';
 import { execFileSync } from 'child_process';
 import { fileURLToPath } from 'url';
 
@@ -85,6 +86,25 @@ for (const f of REQUIRED) {
   if (!fs.existsSync(path.join(ROOT, f))) fails.push(`缺少必需文件/目录 ${f}`);
 }
 fails.push(...checkViewerScriptOrder());
+/* CSP 内联脚本哈希校验：index.html 的 CSP 用 sha256 白名单放行内联启动脚本；
+   内联脚本一改而哈希忘更，会导致整段启动逻辑被 CSP 拦截（__dtApp 不存在、smoke/detail 全红）。 */
+function checkInlineCspHash() {
+  const out = [];
+  try {
+    const html = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
+    const meta = /<meta[^>]+http-equiv=["']Content-Security-Policy["'][^>]*content="([^"]*)"/i.exec(html);
+    if (!meta) return [];   // 夹具/精简页面无 CSP meta 时跳过（真实 index.html 有）
+    const allow = Array.from(meta[1].matchAll(/sha256-([A-Za-z0-9+/=]+)/g), m => m[1]);
+    const re = /<script(?![^>]*\bsrc=)[^>]*>([\s\S]*?)<\/script>/g;
+    let m;
+    while ((m = re.exec(html))) {
+      const h = crypto.createHash('sha256').update(m[1], 'utf8').digest('base64');
+      if (!allow.includes(h)) out.push(`index.html 内联脚本 sha256(${h.slice(0, 12)}…) 未在 CSP 白名单中（CSP 会拦截该脚本）`);
+    }
+  } catch (e) { out.push('CSP 内联脚本哈希校验失败: ' + e.message); }
+  return out;
+}
+fails.push(...checkInlineCspHash());
 try {
   const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
   if (!pkg.scripts || !pkg.scripts.smoke) fails.push('package.json 缺少 scripts.smoke');

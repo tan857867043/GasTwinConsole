@@ -56,7 +56,8 @@
     PRELOAD_FIRST_DELAY: 2200,   // 首次后台预构建延后到宿主开场动画之后，避免抢主线程把地图缩放拖卡
     PRELOAD_STEP_DELAY: 900,     // 两台站之间的预构建间隔
     PRELOAD_WAIT_MAX: 2500,      // 预热排队等待外部贴图解码的最长时间
-    SWITCH_WAIT_MAX: 1800        // 切站时等待贴图/几何到位的最长时间
+    SWITCH_WAIT_MAX: 1800,       // 切站时等待贴图/几何到位的最长时间
+    PREVIEW_DELAY: 400           // 点云预览阈值（ms）：等待超过该时长才展示点云，快速命中不闪预览（I-2）
   };
 
   /* ---------------- 渲染 ---------------- */
@@ -143,12 +144,29 @@
     if (maxR < minR) maxR = minR;
     var radius = f(sc.radius, Math.max(minR, Math.min(maxR, 42)), minR, maxR);
     var t = (sc.t && sc.t.length >= 3) ? [f(sc.t[0], 0, -1e5, 1e5), f(sc.t[1], 0, -1e5, 1e5), f(sc.t[2], 0, -1e5, 1e5)] : null;
+    // θ 归一化到 [-π, π]（P0.4）：等价角度不再因发布端累计旋转而膨胀成 4π/10.99 这类值
+    var thRaw = f(sc.theta, SITE_CAM_DEFAULT.theta, -1e5, 1e5);
+    var TWO_PI = Math.PI * 2;
+    var th = ((thRaw % TWO_PI) + TWO_PI) % TWO_PI;
+    if (th > Math.PI) th -= TWO_PI;
     return {
-      theta: f(sc.theta, SITE_CAM_DEFAULT.theta, -1e5, 1e5),
+      theta: th,
       phi: f(sc.phi, SITE_CAM_DEFAULT.phi, minPhi, maxPhi),
       radius: radius, minRadius: minR, maxRadius: maxR,
       minPhi: minPhi, maxPhi: maxPhi, t: t
     };
+  }
+  // siteCam 与模型包围盒一致性校验（P0.4）：发布端视角若与当前模型尺度/位置严重偏离（换模型未重配视角），
+  // 回退到按包围盒自适应取景，避免镜头对着空气或远到看不见模型。
+  function siteCamSane(sc, bb) {
+    if (!sc || !bb || !sc.t) return true;
+    var cx = (bb.min.x + bb.max.x) / 2, cy = (bb.min.y + bb.max.y) / 2, cz = (bb.min.z + bb.max.z) / 2;
+    var dx = bb.max.x - bb.min.x, dy = bb.max.y - bb.min.y, dz = bb.max.z - bb.min.z;
+    var diag = Math.sqrt(dx * dx + dy * dy + dz * dz) || 1;
+    var dd = Math.sqrt((sc.t[0] - cx) * (sc.t[0] - cx) + (sc.t[1] - cy) * (sc.t[1] - cy) + (sc.t[2] - cz) * (sc.t[2] - cz));
+    if (dd > diag * 0.75) return false;
+    if (sc.radius > diag * 8 || sc.radius < diag * 0.02) return false;
+    return true;
   }
   // 展示端按站场 id 取相机配置：优先本次读取到的 ui（发布包或本机存档），再退回 PF_STATIONS 记录
   function siteCamOf(id) {
@@ -5285,6 +5303,22 @@
     }
     orbitInertiaRaf = requestAnimationFrame(step);
   }
+
+  // 用户任意输入立即跳过全息动画（P0.5 / I-3）：capture 阶段先结束装饰层，再走正常交互处理
+  function pfHoloOnUserInput() {
+    if (VIEWER && pfHolo && pfHolo.on) {
+      try { pfHoloSkip(); } catch (eHS) {}
+      try { smSend({ type: 'USER_CAMERA' }); } catch (eHS2) {}
+    }
+  }
+  renderer.domElement.addEventListener('pointerdown', pfHoloOnUserInput, true);
+  renderer.domElement.addEventListener('wheel', pfHoloOnUserInput, { capture: true, passive: true });
+  window.addEventListener('keydown', function (ev) {
+    if (!VIEWER || !pfHolo || !pfHolo.on) return;
+    if (ev.key === 'Escape' || ev.key === ' ' || ev.key === 'ArrowUp' || ev.key === 'ArrowDown' || ev.key === 'ArrowLeft' || ev.key === 'ArrowRight') {
+      try { pfHoloSkip(); } catch (eHS3) {}
+    }
+  }, true);
 
   renderer.domElement.addEventListener('pointerdown', ev => {
     stopOrbitInertia();
@@ -14028,7 +14062,7 @@
     sMin: 0, sSpan: 1, tx: 0, tz: 0, cx: 0, cz: 0, hideConst: -1e6,
     durIn: 1900, durHold: 240, durSolid: 1500, durFade: 320, advanceDur: 1250,
     scale: 30, detail: 1,
-    bg: null, fog: null, hasBg: false, skyVis: false, shown: false, clipPlane: null, mats: [] };
+    bg: null, fog: null, hasBg: false, skyVis: false, shown: false, clipPlane: null, mats: [], doneSent: false };
   // 全息材质（线框 / 扫描面 / 参考网格 / 粒子）全局复用：不再每次切站新建+销毁，避免点击瞬间同步编译多个着色器程序
   var pfHoloMatCache = null, pfHoloScanMatCache = null, pfHoloGridMatCache = null, pfHoloMatsWarm = false;
   var pfHoloParticleMatCache = null, pfHoloParticleGeoCache = null, pfHoloRingGeoCache = null;
@@ -14320,9 +14354,10 @@
     try { loopSchedule(); } catch (e0) {}   // 全息生成依赖主循环逐帧推进：启动前确保 rAF 已恢复（暂停态由 loopPausedNow 拦截）
     pfHoloStop(true);
     var __h0 = performance.now(), __hPrep = 0, __hLut = 0, __hCompile = 0, __hSrcs = 0;
-    // 首次生成用完整时长（自下而上慢慢打印）；切站转场用缩短版（约 1.6s，与相机推进同步）
-    if (short) { pfHolo.durIn = 620; pfHolo.durHold = 120; pfHolo.durSolid = 680; pfHolo.durFade = 220; pfHolo.advanceDur = 900; }
-    else { pfHolo.durIn = 1900; pfHolo.durHold = 240; pfHolo.durSolid = 1500; pfHolo.durFade = 320; pfHolo.advanceDur = 1250; }
+    // 时长分档（P0.5 / I-3）：热切短版 ≤0.8s、冷切完整版 ≤1.6s；全息是非阻塞装饰层，任意用户输入立即跳过（pfHoloSkip）
+    pfHolo.doneSent = false;
+    if (short) { pfHolo.durIn = 300; pfHolo.durHold = 40; pfHolo.durSolid = 340; pfHolo.durFade = 120; pfHolo.advanceDur = 620; }
+    else { pfHolo.durIn = 900; pfHolo.durHold = 140; pfHolo.durSolid = 760; pfHolo.durFade = 220; pfHolo.advanceDur = 820; }
     // 系统要求减少动态效果：扫描/实体化压缩成极短的淡入（仍回传 holo-done，不改变流程）
     if (pfReducedMotion) { pfHolo.durIn = 80; pfHolo.durHold = 0; pfHolo.durSolid = 140; pfHolo.durFade = 80; pfHolo.advanceDur = 1; }
     try {
@@ -14551,6 +14586,7 @@
         if (typeof sky !== 'undefined' && sky) sky.visible = !!pfHolo.skyVis;
         if (typeof deepBgG !== 'undefined' && deepBgG) deepBgG.visible = !!window.__pfDeepBg;
         // 实体化完成：相机推进与进入 ready 态由状态机 HOLO_DONE 迁移统一执行（advanceFinal 动作）
+        pfHolo.doneSent = true;
         var smHolo = null;
         try { smHolo = smSend({ type: 'HOLO_DONE', id: window.__pfCurrentStation || '' }); } catch (eSm) {}
         if (!smHolo) { try { pfAdvanceToFinal(pfHolo.advanceDur); } catch (eAdv) {} }
@@ -14570,6 +14606,34 @@
   PF.pfHoloStart = pfHoloStart;
   PF.pfHoloStop = pfHoloStop;
   PF.pfHolo = pfHolo;
+  // 立即结束全息装饰层（P0.5 / I-3）：用户任意输入（拖拽/滚轮/新切站/返回）时跳过剩余动画，
+  // 直接落到实体终态并只回执一次 holo-done，绝不让过渡动画反过来阻塞交互。
+  function pfHoloSkip() {
+    if (!VIEWER || !pfHolo || !pfHolo.on) return false;
+    try {
+      if (!pfHolo.shown) {
+        pfHolo.shown = true;
+        (pfHolo.real || []).forEach(function (m) { m.visible = true; });
+      }
+      if (pfHolo.clipPlane) pfHolo.clipPlane.constant = 1e6;
+      if (pfHolo.scan) pfHolo.scan.visible = false;
+      if (pfHolo.grid) pfHolo.grid.material.opacity = 0;
+      if (pfHolo.mat) { pfHolo.mat.uniforms.uReveal.value = 1; pfHolo.mat.uniforms.uSolid.value = 1; pfHolo.mat.uniforms.uFade.value = 0; }
+      pfHolo.reveal = 1; pfHolo.solid = 1;
+      var wasDone = !!pfHolo.doneSent;
+      pfHolo.doneSent = true;
+      var advDur = pfHolo.advanceDur;
+      pfHoloStop(true);   // 恢复真实背景/天空/网格，裁剪面抬到无穷远，清理全息层
+      if (!wasDone) {
+        var smH = null;
+        try { smH = smSend({ type: 'HOLO_DONE', id: window.__pfCurrentStation || '' }); } catch (eH) {}
+        if (!smH) { try { pfAdvanceToFinal(advDur || 620); } catch (eA) {} }
+        pfReply({ type: 'pf-holo-done', id: window.__pfCurrentStation || '' });
+      }
+    } catch (eSkip) { try { pfHoloStop(true); } catch (eS2) {} }
+    return true;
+  }
+  PF.pfHoloSkip = pfHoloSkip;
   // 按实际渲染管线预编译着色器：展示端开后处理时场景渲到 HDR 离屏 RT（线性输出），
   // 直接 renderer.compile(scene, camera)（当前目标为空＝屏幕 sRGB 输出）编译出的是永远用不到的变体，
   // 真正渲染时还要再编译一次（实测白费 1.4 秒）；这里先绑到 post.rtScene 再编译，命中真正使用的变体。
@@ -14825,12 +14889,16 @@
   PF.getMachineState = function () { return stationMachine ? stationMachine.getState() : null; };
   // 站点相机参数（预览点云与真实场景共用，保证点云切到真实场景时镜头完全一致、无跳变）
   function stationViewParams(id, cfg, ui, realBB) {
-    const siteCam = ui ? normSiteCam(ui && ui.siteCam) : siteCamOf(id);
+    var siteCam = ui ? normSiteCam(ui && ui.siteCam) : siteCamOf(id);
     const sc = (cfg && cfg.scale) || 1;
     const k = v => +(v * sc).toFixed(3);
     const rec = window.PF_STATIONS && window.PF_STATIONS[id];
     const prevBB = pfBoxFromArr(rec && rec.preview && rec.preview.bb);
     const rBB = realBB || null;
+    if (siteCam && rBB && !siteCamSane(siteCam, rBB)) {
+      console.warn('[siteCam] 站点 ' + id + ' 相机配置与模型包围盒偏离，回退自适应视角');
+      siteCam = null;
+    }
     const finalBB = rBB || prevBB;
     const overviewBB = prevBB || rBB;
     var minPhi = siteCam ? siteCam.minPhi : SITE_CAM_DEFAULT.minPhi;
@@ -14936,6 +15004,7 @@
   }
   function pfClearPreview() {
     pfPreview.token++;
+    pfCancelPreviewDelay();
     pfDisposePreview();
   }
   // fast=true：命中缓存时播放缩短版全息（约 1.6s），点云需要更快淡出，否则全息已结束粒子还挂在画面上
@@ -14989,6 +15058,32 @@
       ].join('\n'),
       transparent: true, depthWrite: false, depthTest: true, blending: T.AdditiveBlending
     });
+  }
+  // 点云预览阈值（P0.5 / I-2）：等待超过 PREVIEW_DELAY(400ms) 才显示点云预览；快速命中缓存/快速构建不闪点云。
+  // 同一 (id, seq) 重复调用复用同一 Promise；切站/清场时取消并 resolve(false)，不留悬挂任务。
+  var pfPreviewDelayEntry = null;
+  function pfCancelPreviewDelay() {
+    var e = pfPreviewDelayEntry;
+    if (!e) return;
+    pfPreviewDelayEntry = null;
+    clearTimeout(e.timer);
+    try { e.res(false); } catch (err) {}
+  }
+  function pfShowPreviewDelayed(id, cfg, seq) {
+    if (window.__pfPreviewShownFor === id && pfPreview.pts && pfPreview.target > 0) return Promise.resolve(true);
+    if (pfPreviewDelayEntry && pfPreviewDelayEntry.id === id && pfPreviewDelayEntry.seq === seq) return pfPreviewDelayEntry.p;
+    pfCancelPreviewDelay();
+    var entry = { id: id, seq: seq, timer: 0, res: null, p: null };
+    entry.p = new Promise(function (res) {
+      entry.res = res;
+      entry.timer = setTimeout(function () {
+        if (pfPreviewDelayEntry === entry) pfPreviewDelayEntry = null;
+        if (seq !== stationSeq) { res(false); return; }
+        Promise.resolve(pfShowStationPreview(id, cfg)).then(res, function () { res(false); });
+      }, PF_TIMING.PREVIEW_DELAY);
+    });
+    pfPreviewDelayEntry = entry;
+    return entry.p;
   }
   function pfShowStationPreview(id, cfg) {
     try { loopSchedule(); } catch (e0) {}   // 点云淡入/浮动依赖主循环：先确保 rAF 已恢复
@@ -16482,7 +16577,7 @@
       // 立刻用资源包里的小点云（rec.preview）在真实场景中显示站场轮廓，镜头与真实场景俯冲起点一致；
       // 该站的点云已经在显示（后台构建中切过来）就复用，重建会重置透明度并把镜头拽回概览
       var pvP = null;
-      if (!previewActiveForId) { try { pvP = pfShowStationPreview(id, cfg.model); } catch (ePv1) {} }
+      if (!previewActiveForId) { try { pvP = pfShowPreviewDelayed(id, cfg.model, seq); } catch (ePv1) {} }
       var g = beginBuildGroups();
       var discardGroups = function () {
         // 过期/中断结果：丢弃新建的组（连同几何/自建材质/贴图一并释放），恢复当前站引用
@@ -16619,7 +16714,7 @@
       var job = sceneJob;
       if (activeTarget) {
         clearTimeout(preloadTimer); preloadTimer = 0;
-        if (window.__pfPreviewShownFor !== id || !pfPreview.pts) { try { pfShowStationPreview(id, cfg.model); } catch (ePvA) {} }
+        if (window.__pfPreviewShownFor !== id || !pfPreview.pts) { try { pfShowPreviewDelayed(id, cfg.model, seq); } catch (ePvA) {} }
         if (act.builtP) job = act.builtP;   // 构建完成即可切站，不等该站后续的着色器/贴图预热
       } else {
         cancelPreload();   // 停止后台预热排队；正在进行的预热步骤会在场景锁里先完成并恢复当前站

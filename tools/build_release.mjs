@@ -7,6 +7,7 @@
      --skip-verify       跳过最后的 verify_release
      --out=<dir>         最终交付目录（默认 dist/川渝输气管网数字孪生监控台；供自测/多目标使用）
      --no-fallback       禁用「旧 dist/win-unpacked 被锁时改用临时输出目录」的回退
+     --allow-dirty       允许在工作区有未提交改动时打包（默认拒绝：保证「交付的＝提交的」）
      --help              显示用法
    回退机制：dist/win-unpacked 被外部进程（如 360 文件过滤驱动）锁住无法清理/覆盖时，
      自动改由 electron-builder 输出到 dist/_build-<时间戳>/，用临时副本 make_release 从该目录组装，
@@ -35,13 +36,14 @@ const NODE = process.execPath;
 
 /* ---------------- 参数 ---------------- */
 const argv = process.argv.slice(2);
-const opt = { allowDemo: false, skipGate: false, skipVerify: false, noFallback: false, outDir: OUT_DEFAULT, help: false };
+const opt = { allowDemo: false, skipGate: false, skipVerify: false, noFallback: false, allowDirty: false, outDir: OUT_DEFAULT, help: false };
 for (let i = 0; i < argv.length; i++) {
   const a = argv[i];
   if (a === '--allow-demo') opt.allowDemo = true;
   else if (a === '--skip-gate') opt.skipGate = true;
   else if (a === '--skip-verify') opt.skipVerify = true;
   else if (a === '--no-fallback') opt.noFallback = true;
+  else if (a === '--allow-dirty') opt.allowDirty = true;
   else if (a === '--help' || a === '-h') opt.help = true;
   else if (a === '--out') opt.outDir = path.resolve(argv[++i] || '');
   else if (a.startsWith('--out=')) opt.outDir = path.resolve(a.slice(6));
@@ -49,8 +51,9 @@ for (let i = 0; i < argv.length; i++) {
 }
 if (opt.help) {
   console.log([
-    '用法：release.bat [--allow-demo] [--skip-gate] [--skip-verify] [--no-fallback] [--out=<交付目录>]',
+    '用法：release.bat [--allow-demo] [--skip-gate] [--skip-verify] [--no-fallback] [--allow-dirty] [--out=<交付目录>]',
     '  --allow-demo    缺站资源包时按演示占位交付',
+    '  --allow-dirty   允许脏工作区打包（默认拒绝：交付内容须等于已提交源码）',
     '  --skip-gate     跳过 check_static + 单测',
     '  --skip-verify   跳过 verify_release',
     '  --out=<dir>     指定最终交付目录（默认 dist/川渝输气管网数字孪生监控台）',
@@ -85,6 +88,16 @@ function fail(msg) {
   log('✗ ' + msg);
   log('日志：' + LOG_FILE);
   process.exit(1);
+}
+// 工作区脏文件（剔除构建产物/临时目录）；非 git 仓库返回 null（不阻断）
+function gitDirtyFiles() {
+  try {
+    const r = spawnSync('git', ['status', '--porcelain', '--untracked-files=all'], { cwd: ROOT, encoding: 'utf8', timeout: 20000 });
+    if (r.status !== 0 || r.error) return null;
+    return String(r.stdout || '').split(/\r?\n/).filter(Boolean)
+      .map(line => line.slice(3).replace(/^"|"$/g, '').replace(/\\/g, '/'))
+      .filter(f => !/^(artifacts|dist|node_modules|\.workbuddy)\//.test(f));
+  } catch (e) { return null; }
 }
 
 /* ---------------- 子进程执行（实时输出并落日志） ---------------- */
@@ -199,6 +212,20 @@ async function main() {
 
   /* ---- 1. 预检 ---- */
   log('[1/5] 预检');
+  // 工作区洁净门禁（P0.3 / G-3）：打包按工作区执行，默认只允许「已提交源码」，避免测的/交的不是同一份
+  if (opt.allowDirty) {
+    log('已跳过工作区洁净检查（--allow-dirty）');
+  } else {
+    const dirty = gitDirtyFiles();
+    if (dirty === null) {
+      log('未检测到 git 仓库：跳过工作区洁净检查');
+    } else if (dirty.length) {
+      log('工作区存在未提交改动（' + dirty.length + ' 项）：' + dirty.slice(0, 8).join('，') + (dirty.length > 8 ? ' …' : ''));
+      fail('工作区不洁净：先提交改动再打包，或加 --allow-dirty 显式覆盖（交付内容将不等于已提交源码）');
+    } else {
+      log('工作区洁净：打包内容＝已提交源码');
+    }
+  }
   if (!fs.existsSync(EB_CLI)) fail('未找到 electron-builder（node_modules/electron-builder/out/cli/cli.js），请先执行 npm install');
   if (!fs.existsSync(LAUNCHER)) fail('未找到启动器成品：' + path.relative(ROOT, LAUNCHER));
   if (!fs.existsSync(MAKE_RELEASE)) fail('未找到发布脚本：tools/make_release.mjs');
