@@ -381,6 +381,9 @@
   /* ======================= 底图瓦片 ======================= */
   var tiles = new Map();
   var tileOk = 0, tileFail = 0, remoteFail = 0;
+  // 瓦片请求统一走调度队列：全局并发上限 6，预热与可视区请求共享同一配额，避免进站瞬间突发上百请求（重复请求由 tiles 缓存去重）
+  var tileQueue = (tileSchedOn ? TileSched.createRequestQueue({ concurrency: 6 }) : null);
+  var tileReqSeq = 0;
   // 瓦片只有两层：z12（总览 + 俯冲）、z15（站点特写）
   // 俯冲期间锁定 z12，全程不切层，避免层间切换的闪烁
   var diveZi = 0;
@@ -462,30 +465,42 @@
     var warmReq = !!silentWarm;
     try { t.img.decoding = 'async'; } catch (e) {}
     var si = 0, isRemote = false;
-    function next() {
-      if (si >= srcs.length) {
+    // 队列任务：同一批请求受全局并发约束；load/error 终态释放队列槽位
+    function startLoad(release, isAborted) {
+      if (isAborted()) {
         if (!t.fail) { t.fail = true; t.failT = performance.now(); if (!warmReq) tileFail++; failCached++; checkOffline(); }
-        return;
+        release(); return;
       }
-      var src = srcs[si++];
-      isRemote = src.indexOf('http') === 0;
-      t.img.src = src;
-    }
-    // 先异步解码再标记就绪：drawImage 直接画未解码的图片会在主线程同步解码，
-    // 一屏几十块瓦片首次上屏能卡出数秒长任务；decode() 在后台线程完成后再上屏。
-    t.img.onload = function () {
-      var mark = function () {
-        if (t.ok) return;
-        t.ok = true; t.t0 = performance.now(); tileOk++; checkOffline();
+      var done = false;
+      function finish() { if (done) return; done = true; release(); }
+      function next() {
+        if (isAborted() || si >= srcs.length) {
+          if (!t.fail) { t.fail = true; t.failT = performance.now(); if (!warmReq) tileFail++; failCached++; checkOffline(); }
+          finish(); return;
+        }
+        var src = srcs[si++];
+        isRemote = src.indexOf('http') === 0;
+        t.img.src = src;
+      }
+      // 先异步解码再标记就绪：drawImage 直接画未解码的图片会在主线程同步解码，
+      // 一屏几十块瓦片首次上屏能卡出数秒长任务；decode() 在后台线程完成后再上屏。
+      t.img.onload = function () {
+        var mark = function () {
+          if (t.ok) { finish(); return; }
+          t.ok = true; t.t0 = performance.now(); tileOk++; checkOffline();
+          finish();
+        };
+        if (t.img.decode) t.img.decode().then(mark, mark);
+        else mark();
       };
-      if (t.img.decode) t.img.decode().then(mark, mark);
-      else mark();
-    };
-    t.img.onerror = function () {
-      if (isRemote) remoteFail++;
+      t.img.onerror = function () {
+        if (isRemote) remoteFail++;
+        next();
+      };
       next();
-    };
-    next();
+    }
+    if (tileQueue) tileQueue.enqueue(key + '#' + (++tileReqSeq), startLoad);
+    else startLoad(function () {}, function () { return false; });
     tiles.set(key, t);
     if (tiles.size > TILE_CACHE_MAX) evictTiles();
     return t;
