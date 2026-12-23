@@ -7666,6 +7666,77 @@
     }
     m.needsUpdate = true;
   }
+  /* 把单份 tune 对象逐字段应用到单个材质。旧 FBX 读档/重建（fbxApplyMatTune）与 GLB 展示路径
+     （loadStationGLB）共用这一份字段语义，避免两条路径各自演化导致观感漂移。
+     tune 字段：c/r/mt/e/ec/o/ta/at/cc/ccr/si/env/ns/bs/ru/rv/rot/side/flat/wire/map/bri/sat；
+     自动法线（t.an）依赖 md/_texs 生命周期，只由 fbxApplyMatTune 调用方处理。 */
+  function pfApplyTuneFields(m, t) {
+    if (!m || !t) return;
+    let structural = false;   // 只有影响 shader 的改动才 needsUpdate，否则拖滑杆会反复重编译
+    if (t.c && m.color && m.color.set) m.color.set(t.c);
+    if (t.r != null && m.roughness !== undefined) m.roughness = +t.r;
+    if (t.mt != null && m.metalness !== undefined) m.metalness = +t.mt;
+    if (t.e != null && m.emissive && m.emissive.set) {
+      // 自发光：关到 0 时回黑；开启时若材质本身没有自发光色，用白色打底，否则沿用原色
+      if (+t.e <= 0) m.emissive.set(t.ec || 0x000000);
+      else if (t.ec) m.emissive.set(t.ec);
+      else if (!m.emissive.getHex()) m.emissive.set(0xffffff);
+      if (m.emissiveIntensity !== undefined) m.emissiveIntensity = +t.e;
+    } else if (t.ec && m.emissive && m.emissive.set && +t.e > 0) {
+      m.emissive.set(t.ec);
+    }
+    if (t.o != null) {
+      m.opacity = +t.o;
+      // 有透明遮罩时不能因为不透明度拉回 1 就把 transparent 关掉，否则遮罩直接失效
+      const hasAlpha = !!(m.alphaMap || (m.userData && m.userData.__amAuto === 'diffuse'));
+      const tr = +t.o < 0.999 || t.ta === 1 || (t.ta == null && hasAlpha);
+      if (m.transparent !== tr) { m.transparent = tr; structural = true; }
+    }
+    // 透明开关（显式覆盖自动判断；关闭遮罩不等于关闭整体不透明度）
+    if (t.ta != null) {
+      const on = !!+t.ta;
+      // 关闭前记住原裁切阈值，重新打开时还原
+      if (!on && t.at == null && m.alphaTest > 0) t.at = m.alphaTest;
+      const tr = on || m.opacity < 0.999;
+      if (m.transparent !== tr) { m.transparent = tr; structural = true; }
+    }
+    // Alpha 裁切阈值：0 = 柔和透明；>0 = 低于阈值的像素直接丢弃（树叶/栏杆/镂空贴片）
+    if (t.at != null) {
+      const at = t.ta === 0 ? 0 : +t.at;
+      if (m.alphaTest !== at) { m.alphaTest = at; structural = true; }
+    }
+    // 清漆 / 高光 / 环境反射（仅 Physical 有 clearcoat 与 specularIntensity）
+    if (t.cc != null && m.clearcoat !== undefined) m.clearcoat = +t.cc;
+    if (t.ccr != null && m.clearcoatRoughness !== undefined) m.clearcoatRoughness = +t.ccr;
+    if (t.si != null && m.specularIntensity !== undefined) m.specularIntensity = +t.si;
+    if (t.env != null && m.envMapIntensity !== undefined) m.envMapIntensity = +t.env;
+    // 法线 / 凹凸强度
+    if (t.ns != null && m.normalScale && m.normalScale.set) m.normalScale.set(+t.ns, +t.ns);
+    if (t.bs != null && m.bumpScale !== undefined) m.bumpScale = +t.bs;
+    // 贴图平铺 / 旋转：改 repeat、rotation 只影响 uv 变换矩阵，不需要重传贴图
+    if (t.ru != null || t.rv != null || t.rot != null) {
+      const texs = [m.map, m.normalMap, m.bumpMap, m.roughnessMap, m.metalnessMap, m.aoMap, m.emissiveMap, m.alphaMap];
+      texs.forEach(tx => {
+        if (!tx) return;
+        if (t.ru != null) tx.repeat.x = +t.ru;
+        if (t.rv != null) tx.repeat.y = +t.rv;
+        if (t.rot != null) { tx.center.set(0.5, 0.5); tx.rotation = (+t.rot) * Math.PI / 180; }
+      });
+    }
+    // 面朝向 / 平面着色 / 线框
+    if (t.side != null && m.side !== +t.side) { m.side = +t.side; structural = true; }
+    if (t.flat != null && !!m.flatShading !== !!t.flat) { m.flatShading = !!t.flat; structural = true; }
+    if (t.wire != null && !!m.wireframe !== !!t.wire) { m.wireframe = !!t.wire; structural = true; }
+    // 贴图开关
+    if (t.map === 0) {
+      if (m.map) { m.userData.map0 = m.map; m.map = null; structural = true; }
+    } else if (t.map === 1) {
+      if (!m.map && m.userData.map0) { m.map = m.userData.map0; structural = true; }
+    }
+    // 明暗 / 饱和度（统一通过 shader uniform 生效，无贴图纯色材质也适用）
+    pfSetGrade(m, t.bri == null ? 1 : t.bri, t.sat == null ? 1 : t.sat);
+    if (structural) m.needsUpdate = true;
+  }
   // 把 md.matTune 写回材质：重建、重载贴图、读档、撤销后都调用
   function fbxApplyMatTune(md) {
     if (!md || !md.group) return;
@@ -7676,72 +7747,9 @@
       pfAttachGrade(m);
       const t = md.matTune && md.matTune[it.key];
       if (!t) { pfSetGrade(m, 1, 1); return; }
-      let structural = false;   // 只有影响 shader 的改动才 needsUpdate，否则拖滑杆会反复重编译
-      if (t.c && m.color && m.color.set) m.color.set(t.c);
-      if (t.r != null && m.roughness !== undefined) m.roughness = +t.r;
-      if (t.mt != null && m.metalness !== undefined) m.metalness = +t.mt;
-      if (t.e != null && m.emissive && m.emissive.set) {
-        // 自发光：关到 0 时回黑；开启时若材质本身没有自发光色，用白色打底，否则沿用原色
-        if (+t.e <= 0) m.emissive.set(t.ec || 0x000000);
-        else if (t.ec) m.emissive.set(t.ec);
-        else if (!m.emissive.getHex()) m.emissive.set(0xffffff);
-        if (m.emissiveIntensity !== undefined) m.emissiveIntensity = +t.e;
-      } else if (t.ec && m.emissive && m.emissive.set && +t.e > 0) {
-        m.emissive.set(t.ec);
-      }
-      if (t.o != null) {
-        m.opacity = +t.o;
-        // 有透明遮罩时不能因为不透明度拉回 1 就把 transparent 关掉，否则遮罩直接失效
-        const hasAlpha = !!(m.alphaMap || m.userData.__amAuto === 'diffuse');
-        const tr = +t.o < 0.999 || t.ta === 1 || (t.ta == null && hasAlpha);
-        if (m.transparent !== tr) { m.transparent = tr; structural = true; }
-      }
-      // 透明开关（显式覆盖自动判断；关闭遮罩不等于关闭整体不透明度）
-      if (t.ta != null) {
-        const on = !!+t.ta;
-        // 关闭前记住原裁切阈值，重新打开时还原
-        if (!on && t.at == null && m.alphaTest > 0) t.at = m.alphaTest;
-        const tr = on || m.opacity < 0.999;
-        if (m.transparent !== tr) { m.transparent = tr; structural = true; }
-      }
-      // Alpha 裁切阈值：0 = 柔和透明；>0 = 低于阈值的像素直接丢弃（树叶/栏杆/镂空贴片）
-      if (t.at != null) {
-        const at = t.ta === 0 ? 0 : +t.at;
-        if (m.alphaTest !== at) { m.alphaTest = at; structural = true; }
-      }
-      // 清漆 / 高光 / 环境反射（仅 Physical 有 clearcoat 与 specularIntensity）
-      if (t.cc != null && m.clearcoat !== undefined) m.clearcoat = +t.cc;
-      if (t.ccr != null && m.clearcoatRoughness !== undefined) m.clearcoatRoughness = +t.ccr;
-      if (t.si != null && m.specularIntensity !== undefined) m.specularIntensity = +t.si;
-      if (t.env != null && m.envMapIntensity !== undefined) m.envMapIntensity = +t.env;
-      // 法线 / 凹凸强度
-      if (t.ns != null && m.normalScale && m.normalScale.set) m.normalScale.set(+t.ns, +t.ns);
-      if (t.bs != null && m.bumpScale !== undefined) m.bumpScale = +t.bs;
-      // 贴图平铺 / 旋转：改 repeat、rotation 只影响 uv 变换矩阵，不需要重传贴图
-      if (t.ru != null || t.rv != null || t.rot != null) {
-        const texs = [m.map, m.normalMap, m.bumpMap, m.roughnessMap, m.metalnessMap, m.aoMap, m.emissiveMap, m.alphaMap];
-        texs.forEach(tx => {
-          if (!tx) return;
-          if (t.ru != null) tx.repeat.x = +t.ru;
-          if (t.rv != null) tx.repeat.y = +t.rv;
-          if (t.rot != null) { tx.center.set(0.5, 0.5); tx.rotation = (+t.rot) * Math.PI / 180; }
-        });
-      }
-      // 面朝向 / 平面着色 / 线框
-      if (t.side != null && m.side !== +t.side) { m.side = +t.side; structural = true; }
-      if (t.flat != null && !!m.flatShading !== !!t.flat) { m.flatShading = !!t.flat; structural = true; }
-      if (t.wire != null && !!m.wireframe !== !!t.wire) { m.wireframe = !!t.wire; structural = true; }
-      // 贴图开关
-      if (t.map === 0) {
-        if (m.map) { m.userData.map0 = m.map; m.map = null; structural = true; }
-      } else if (t.map === 1) {
-        if (!m.map && m.userData.map0) { m.map = m.userData.map0; structural = true; }
-      }
-      // 自动法线：从漫反射亮度生成（换贴图后要重新算，所以放在最后）
+      pfApplyTuneFields(m, t);
+      // 自动法线：从漫反射亮度生成（换贴图后要重新算；依赖 md._texs 归属，仅 FBX 路径处理）
       if (t.an != null) fbxApplyAutoNormal(md, it, t);
-      // 明暗 / 饱和度（统一通过 shader uniform 生效，无贴图纯色材质也适用）
-      pfSetGrade(m, t.bri == null ? 1 : t.bri, t.sat == null ? 1 : t.sat);
-      if (structural) m.needsUpdate = true;
     });
     if (md._sheetFix) fbxApplySheetFix(md);   // 微调可能改了透明/透明裁切，重新同步薄片的深度设置
   }
@@ -10625,16 +10633,21 @@
       }
       function getMat(m, texIndex) {
         const col = (m && m.color) ? m.color : new T.Color(0xcccccc);
+        // Alpha 契约：transparent 优先 BLEND；否则 alphaTest>0 用 MASK + alphaCutoff；否则省略（OPAQUE）。
+        // 叶片等镂空贴片的透明背景 RGB 是黑色（libLeafTex 用 clearRect 留透明），漏掉 MASK 会把透明区渲成黑块。
+        const transparent = !!(m && m.transparent);
+        const alpha = transparent ? (m.opacity == null ? 1 : m.opacity) : 1;
+        const alphaTest = (m && m.alphaTest > 0) ? Math.max(0, Math.min(1, +m.alphaTest)) : 0;
+        const alphaMode = (alpha < 1 || transparent) ? 'BLEND' : (alphaTest > 0 ? 'MASK' : '');
         const key = [(m && m.name) || 'mat', col.getHexString(), (m && m.roughness) || 0, (m && m.metalness) || 0,
-          (m && m.transparent) ? (m.opacity == null ? 1 : m.opacity) : 1, texIndex, m && m.side].join('|');
+          alpha, texIndex, m && m.side, alphaMode || 'OPAQUE', alphaMode === 'MASK' ? alphaTest : 0].join('|');
         if (matMap.has(key)) return matMap.get(key);
-        const lin = col.clone();
-        if (lin.convertSRGBToLinear) lin.convertSRGBToLinear();
-        const alpha = (m && m.transparent) ? (m.opacity == null ? 1 : m.opacity) : 1;
+        // glTF 规范的 baseColorFactor 即线性值；场景材质的 m.color 已是渲染器直接使用的线性值
+        // （libMat 已 convertSRGBToLinear，程序化/FBX 材质按其来源同处线性空间），导出端不得再转一次。
         const def = {
           name: (m && m.name) || ('Mat' + materials.length),
           pbrMetallicRoughness: {
-            baseColorFactor: [lin.r, lin.g, lin.b, alpha],
+            baseColorFactor: [col.r, col.g, col.b, alpha],
             metallicFactor: (m && m.metalness != null) ? Math.max(0, Math.min(1, m.metalness)) : 0,
             roughnessFactor: (m && m.roughness != null) ? Math.max(0, Math.min(1, m.roughness)) : (m && m.shininess != null ? 0.35 : 0.6)
           },
@@ -10645,7 +10658,8 @@
           const nt = m && m.normalMap ? getTex(m.normalMap) : -1;
           if (nt >= 0) def.normalTexture = { index: nt };
         }
-        if (alpha < 1 || (m && m.transparent)) def.alphaMode = 'BLEND';
+        if (alphaMode === 'BLEND') def.alphaMode = 'BLEND';
+        else if (alphaMode === 'MASK') { def.alphaMode = 'MASK'; def.alphaCutoff = alphaTest; }
         if (m && m.emissive) {
           const e = m.emissive;
           if (e.r || e.g || e.b) def.emissiveFactor = [e.r, e.g, e.b];
@@ -15635,23 +15649,69 @@
       if (abortFn && abortFn()) return 'abort';
       var root = gltf && gltf.scene;
       if (!root) return false;
+      var rec = window.PF_STATIONS && window.PF_STATIONS[sid];
       root.updateMatrixWorld(true);
+      var glbMats = [];
       root.traverse(function (o) {
         if (!o.isMesh) return;
         o.matrixAutoUpdate = false;   // P2 E-2：静态站场关闭逐帧矩阵更新
         var mats = Array.isArray(o.material) ? o.material : [o.material];
+        // 阴影：GLTFLoader 出来的 Mesh 默认 castShadow/receiveShadow 均为 false，只开 shadowMap 不会产生任何投影。
+        // 透明类（玻璃/球罩：transparent 或 opacity<1）只接收不投射，避免透明面投出黑块。
+        var anyTransparent = mats.some(function (m) { return !!(m && (m.transparent === true || (m.opacity != null && m.opacity < 1))); });
+        o.castShadow = !anyTransparent;
+        o.receiveShadow = true;
         mats.forEach(function (m) {
-          if (m && m.map && renderer) {
+          if (!m) return;
+          if (glbMats.indexOf(m) < 0) glbMats.push(m);
+          if (m.map && renderer) {
             try { m.map.anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy()); } catch (eA) {}
           }
         });
       });
+      // 材质注入：与编辑器同一套 AO（限制在间接光）/零法线兜底/明暗规格（pfAttachGrade 内部会挂 pfAttachAO）
+      glbMats.forEach(function (m) {
+        if (m.isMeshStandardMaterial) { try { pfAttachGrade(m); } catch (eG) {} }
+      });
+      // 编辑器「材质微调」同步：.pkg 的 model.models[].mats 以「材质名#序号」为 key 保存，
+      // GLB 材质名不含序号（导出/合并后只留原名），故按去掉尾部 #序号 的名字匹配；
+      // 被 gltf-transform dedup/join 合并掉的 key 只计数不报错，统计写入 __pfProfGlb.matTune。
+      var tuneStat = { hit: 0, miss: 0, missKeys: [] };
+      try {
+        var ms = (rec && rec.model && rec.model.models) || [];
+        var byName = {};
+        glbMats.forEach(function (m) {
+          var nm = m.name || '';
+          if (!nm) return;
+          (byName[nm] = byName[nm] || []).push(m);
+        });
+        ms.forEach(function (md) {
+          var matsTune = (md && md.mats) || null;
+          if (!matsTune || typeof matsTune !== 'object') return;
+          Object.keys(matsTune).forEach(function (key) {
+            var tune = matsTune[key];
+            if (!tune || typeof tune !== 'object') return;
+            var base = String(key).replace(/#\d+$/, '');
+            var hits = byName[key] || byName[base] || [];
+            if (!hits.length) { tuneStat.miss++; tuneStat.missKeys.push(key); return; }
+            var applied = false;
+            hits.forEach(function (m) {
+              try { pfApplyTuneFields(m, tune); applied = true; } catch (eT) {}
+            });
+            if (applied) tuneStat.hit++;
+            else { tuneStat.miss++; tuneStat.missKeys.push(key); }
+          });
+        });
+      } catch (eMT) { console.warn('[GLB] 材质微调同步失败', eMT); }
       modelsG.add(root);
       window.__viewerSource = 'published-glb';
       window.__viewerUsingSaved = sid;
       window.__pfProfGlb = { file: name, bytes: ab.byteLength, ms: Math.round(performance.now() - t0),
-        meshes: assetInfo.drawCalls || 0, triangles: assetInfo.triangles || 0 };
-      var rec = window.PF_STATIONS && window.PF_STATIONS[sid];
+        meshes: assetInfo.drawCalls || 0, triangles: assetInfo.triangles || 0, matTune: tuneStat };
+      // 与旧 .res 路径（viewerLoadSaved 的 applyViewerUI 分支）一致：回填并应用发布时保存的 ui（不含相机）
+      window.__pfSiteUi = window.__pfSiteUi || {};
+      window.__pfSiteUi[sid] = (rec && rec.ui) || null;
+      try { applyViewerUI(rec && rec.ui); } catch (eU) {}
       var m0 = (rec && rec.model) || {};
       var statsEl = document.getElementById('vhStats');
       if (statsEl) statsEl.innerHTML = '管段 <b>' + (m0.pipes || []).length + '</b> · 阀门 <b>' + (m0.valves || []).length +
@@ -15703,7 +15763,8 @@
           const pipes = (model.pipes || []).length, models = (model.models || []).length;
           if (pipes || models) {
             // A-4：新格式优先（schemaVersion=2），直接加载压缩 GLB；失败/缺失自动回退下面 .res 路径
-            if (rec.assets && rec.assets.schemaVersion >= 2) {
+            // __pfForceLegacyRes：资产导出脚本强制走旧 .res 原始场景，避免从成品 GLB 二次导出丢失材质微调/alphaTest。
+            if (!window.__pfForceLegacyRes && rec.assets && rec.assets.schemaVersion >= 2) {
               var glbOk = await loadStationGLB(sid, rec.assets, abortFn);
               if (glbOk === 'abort') return 'abort';
               if (glbOk) return true;
