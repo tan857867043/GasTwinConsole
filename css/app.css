@@ -162,7 +162,7 @@ body.detail-open #menuSiteGroup { display: block; }
 .mi-dot.normal { background: var(--ok); box-shadow: 0 0 6px rgba(47, 216, 162, .75); }
 
 /* ---------- 工作区：场景铺满全屏，左右面板为半透明浮层 ---------- */
-#workspace { position: absolute; inset: 0; overflow: hidden; }
+#workspace { position: absolute; inset: 0; overflow: hidden; z-index: 2; }
 .splitter { position: absolute; top: calc(var(--head-h) + 12px); bottom: 12px; width: 8px; z-index: 14; cursor: col-resize; touch-action: none; }
 .splitter-l { left: calc(var(--side-w) + 10px); }
 .splitter-r { right: calc(var(--insp-w) + 10px); }
@@ -460,10 +460,11 @@ body.layout-confirm #side .wk-legend { visibility: hidden; }
   background:
     radial-gradient(1100px 460px at 50% -8%, rgba(22, 88, 158, .45), transparent 70%),
     linear-gradient(180deg, #071832 0%, #040e1f 100%);
-  opacity: 0; pointer-events: none; transform: scale(.985); transform-origin: var(--ox, 50%) var(--oy, 50%);
-  transition: opacity .22s ease, transform .34s cubic-bezier(.2, .72, .2, 1); will-change: opacity, transform;
+  pointer-events: none; transform: scale(.985); transform-origin: var(--ox, 50%) var(--oy, 50%);
+  transition: transform .34s cubic-bezier(.2, .72, .2, 1); will-change: opacity, transform;
 }
-.detail.open { opacity: 1; pointer-events: auto; transform: none; }
+body:not(.detail-open) #detailView { z-index: 1; }
+.detail.open { pointer-events: auto; transform: none; }
 .dt-body { flex: 1; min-height: 0; position: relative; overflow: hidden; }
 /* 详情视图铺满全屏（三维舞台延伸到标题栏后方，与总览页一致，标题栏背景透明渐变直接透出场景） */
 .dt-left, .dt-right { position: absolute; top: calc(var(--head-h) + 10px); bottom: 10px; z-index: 12; display: flex; flex-direction: column; gap: 8px; }

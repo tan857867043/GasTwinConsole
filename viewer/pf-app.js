@@ -5296,8 +5296,11 @@
   var orbitInertiaRaf = null;
   function stopOrbitInertia() { if (orbitInertiaRaf) { cancelAnimationFrame(orbitInertiaRaf); orbitInertiaRaf = null; } }
   function startOrbitInertia() {
+    stopOrbitInertia();
     var vth = orbitVel.th, vph = orbitVel.ph;
     if (Math.abs(vth) < 0.0022 && Math.abs(vph) < 0.0022) { orbitVel.th = orbitVel.ph = 0; return; }
+    // 惯性期间主循环必须保持 60fps 出图：空闲降频可能已停掉 rAF / 进入 600ms 定时 tick
+    try { loopSchedule(); } catch (eWI) {}
     function step() {
       vth *= 0.84; vph *= 0.84;
       cam.theta += vth;
@@ -5329,6 +5332,7 @@
 
   renderer.domElement.addEventListener('pointerdown', ev => {
     stopOrbitInertia();
+    orbitVel.th = orbitVel.ph = 0;   // 清掉上次惯性残留速度，避免单击/新拖拽继承旧角速度
     // 材质吸管：这一下只用来选材质，不触发选中/旋转/绘制
     if (ST.matPick) {
       ev.preventDefault();
@@ -5806,6 +5810,7 @@
         orbitVel.ph = orbitVel.ph * 0.5 + dph * 0.5;
       }
       down.x = ev.clientX; down.y = ev.clientY;
+      try { loopSchedule(); } catch (eWM) {}
       applyCam();
       return;
     }
@@ -13953,6 +13958,7 @@
     if (window.__pfKeepAlive) return false;
     if (pfHolo && pfHolo.on) return false;
     if (pfPreview && pfPreview.pts) return false;
+    if (down) return false;   // 鼠标拖拽旋转/平移中：主循环必须持续出图，否则空闲降频让滑动手感卡顿
     if (diveAnim || orbitInertiaRaf || zoomDamp) return false;
     if (typeof glideCam !== 'undefined' && glideCam && glideCam.raf) return false;
     if (envDirty) return false;

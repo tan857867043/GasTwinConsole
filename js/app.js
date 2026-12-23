@@ -1645,8 +1645,8 @@
     warpTimer = setTimeout(function () { warpTimer = 0; w.classList.remove('on'); }, 900);
   }
 
-  var DIVE_MS = 1350;          // 地图从总览俯冲到站点特写的时长
-  var MODEL_DELAY = 1120;      // 俯冲基本完成后再让三维模型层出现
+  var DIVE_MS = 1200;          // 地图从总览俯冲到站点特写的时长
+  var MODEL_DELAY = 820;       // 俯冲完成约七成后展开详情层（面板 340ms 缩放收尾与俯冲末段重叠）
   var enterTimer = null;
 
   // 俯冲：让目标站点的“屏幕位置”从当前位置平滑插值到屏幕正中，
@@ -1705,9 +1705,9 @@
       switchViewerStation(s);
     }
     if (enterTimer) clearTimeout(enterTimer);
-    // P1 交互水准：目标站已在查看器缓存中时，不必等完整 1.12s 俯冲才显示三维层；
-    // 详情面板在 260ms 内出现并与仍在进行的地图俯冲平滑叠加，热切首帧可压到 ≤300ms。
-    var enterDelay = viewerCached[s.id] ? 120 : MODEL_DELAY;
+    // 详情面板等地图俯冲基本完成（MODEL_DELAY）再展开：缓存命中时也不提前盖住俯冲动画，
+    // 查看器在后台并行预热，面板展开时三维模型已就绪。
+    var enterDelay = MODEL_DELAY;
     enterTimer = setTimeout(function () {
       enterTimer = null;
       // 代次不符（期间已被返回/切站接管）或已打开详情：丢弃这次迟到回调
