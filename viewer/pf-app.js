@@ -16037,7 +16037,10 @@
       evictCacheIfNeeded(window.__pfCurrentStation);
     };
     PF.cacheStats = function () {
-      return { count: Object.keys(stationCache).length, bytes: cacheBytesUsed(), budget: PF_CACHE_BUDGET, bytesBudget: PF_CACHE_BYTES };
+      var info = renderer && renderer.info ? renderer.info : null;
+      return { count: Object.keys(stationCache).length, bytes: cacheBytesUsed(), budget: PF_CACHE_BUDGET, bytesBudget: PF_CACHE_BYTES,
+        geometries: info && info.memory ? info.memory.geometries : 0, textures: info && info.memory ? info.memory.textures : 0,
+        calls: info && info.render ? info.render.calls : 0 };
     };
     // 用极小离屏 RT 把隐藏站场组渲染一帧：触发所有材质的着色器编译（含阴影深度/裁剪变体）与贴图上传，
     // 把原本在点击进站/实体化阶段集中爆发的 1~2 秒卡顿挪到地图页后台完成。

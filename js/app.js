@@ -1693,12 +1693,15 @@
       switchViewerStation(s);
     }
     if (enterTimer) clearTimeout(enterTimer);
+    // P1 交互水准：目标站已在查看器缓存中时，不必等完整 1.12s 俯冲才显示三维层；
+    // 详情面板在 260ms 内出现并与仍在进行的地图俯冲平滑叠加，热切首帧可压到 ≤300ms。
+    var enterDelay = viewerCached[s.id] ? 120 : MODEL_DELAY;
     enterTimer = setTimeout(function () {
       enterTimer = null;
       // 代次不符（期间已被返回/切站接管）或已打开详情：丢弃这次迟到回调
       if (seq !== detailSeq || detailOpen) return;
       openDetail(s);
-    }, MODEL_DELAY);
+    }, enterDelay);
   }
 
   /* ======================= 站场导航树 ======================= */
@@ -2125,6 +2128,7 @@
     if (d.type === 'pf-viewer-switched') {
       sceneReadyId = d.id;
       if (lastSceneId !== d.id) return;   // 过期回执（期间已切到别的站）
+      if (d.cached) viewerCached[d.id] = true;   // 命中缓存即同步标记，避免后台预热被打断时漏发 pf-station-cached
       clearViewerError();
       navSend({ type: 'SCENE_READY', id: d.id });
       document.body.dataset.scene = d.id;
