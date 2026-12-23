@@ -20,7 +20,9 @@
   var navMachine = MapNav ? MapNav.create() : null;
   var DataSnap = NAV_NS ? NAV_NS.DataSnapshot : null;
   var CamMotion = NAV_NS ? NAV_NS.CameraMotion : null;
+  var MapEngine = NAV_NS ? NAV_NS.MapEngine : null;
   if (!CamMotion) throw new Error('CameraMotion 未加载（检查 js/state/camera-motion.js 加载顺序）');
+  if (!MapEngine) throw new Error('MapEngine 未加载（检查 js/state/map-engine.js 加载顺序）');
   var dataRevision = 0;
   function navState() { return navMachine ? navMachine.getState() : null; }
   function navSend(ev) {
@@ -228,10 +230,6 @@
   // 并把 2.5D 倾斜沙盘的 CSS 透视变换算进去，确保所有站点的标记与上方标签牌都落在可见安全区内。
   function overviewView() {
     if (!STATIONS.length) return { lon: view.lon, lat: view.lat, zoom: view.zoom };
-    var lons = STATIONS.map(function (s) { return s.lon; });
-    var lats = STATIONS.map(function (s) { return s.lat; });
-    var minLon = Math.min.apply(null, lons), maxLon = Math.max.apply(null, lons);
-    var minLat = Math.min.apply(null, lats), maxLat = Math.max.apply(null, lats);
     // 安全区（mapView 内屏幕坐标）
     var cs = getComputedStyle(document.documentElement);
     var sideW = parseFloat(cs.getPropertyValue('--side-w')) || 292;
@@ -245,11 +243,6 @@
     // 工作区铺满全屏、标题栏悬浮其上：顶部安全线要再让出标题栏高度
     var headH = parseFloat(cs.getPropertyValue('--head-h')) || 80;
     var safeT = 132 + headH, safeB = Math.max(safeT + 120, H - 100);
-    // 名牌占位（屏幕像素，标注层不参与透视）：
-    // 单站 = 标记正上方名牌（半宽 70、上方 64、下方 26）；
-    // 多站簇 = 徽标左右各一枚名牌（GAP 28 + 最大名牌宽约 132）
-    var HALF_W_MULTI = 28 + 132;
-
     // 画布逻辑坐标 -> mapView 内屏幕坐标（含倾斜 CSS 透视）
     function toView(lx, ly) {
       var c = canvasToClient(lx, ly);
@@ -262,69 +255,11 @@
       return { x: (isFinite(kx) && kx > 0.01) ? kx : 1, y: (isFinite(ky) && ky > 0.01) ? ky : 1 };
     }
 
-    // 平面近似初值
-    var lonSpan = Math.max(0.25, maxLon - minLon);
-    var zx = Math.log2((safeR - safeL) / (TILE * lonSpan / 360));
-    var dy0 = lat2y(minLat, 0) - lat2y(maxLat, 0);
-    var zy = Math.log2((safeB - safeT) / dy0);
-    var zoom = clamp(Math.min(zx, zy), 7.2, 12);
-    var midLon = (minLon + maxLon) / 2;
-    var midY = (lat2y(minLat, 0) + lat2y(maxLat, 0)) / 2;
-    var lon = midLon, lat = y2lat(midY, 0);
-
-    // 数值迭代：按倾斜后的真实屏幕位置校正缩放与中心（站点只有个位数，成本可忽略）
-    for (var iter = 0; iter < 8; iter++) {
-      // 按当前 zoom 投影并按屏幕距离聚类（与 drawStations 的 80px 簇阈值一致），占位按簇计算
-      var pts = STATIONS.map(function (s) {
-        var lx = lon2x(s.lon, zoom) - lon2x(lon, zoom) + W / 2;
-        var ly = lat2y(s.lat, zoom) - lat2y(lat, zoom) + H / 2;
-        var sv = toView(lx, ly);
-        return { lx: lx, ly: ly, vx: sv.x, vy: sv.y };
-      });
-      var cls = [];
-      pts.forEach(function (pt) {
-        var c = null;
-        for (var k = 0; k < cls.length; k++) {
-          if (Math.hypot(cls[k].vx - pt.vx, cls[k].vy - pt.vy) < 80) { c = cls[k]; break; }
-        }
-        if (!c) { c = { vx: 0, vy: 0, lx: 0, ly: 0, n: 0 }; cls.push(c); }
-        c.vx = (c.vx * c.n + pt.vx) / (c.n + 1);
-        c.vy = (c.vy * c.n + pt.vy) / (c.n + 1);
-        c.lx = (c.lx * c.n + pt.lx) / (c.n + 1);
-        c.ly = (c.ly * c.n + pt.ly) / (c.n + 1);
-        c.n++;
-      });
-      var x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity, kxSum = 0, kySum = 0;
-      cls.forEach(function (c) {
-        var p = { x: c.vx, y: c.vy };
-        var k = localScale(c.lx, c.ly);
-        var bx0, bx1, by0, by1;
-        // 标注层不参与透视：名牌尺寸为固定屏幕像素，占位直接在屏幕坐标上加减
-        if (c.n > 1) {
-          bx0 = p.x - HALF_W_MULTI; bx1 = p.x + HALF_W_MULTI;
-          by0 = p.y - 60; by1 = p.y + 26;
-        } else {
-          bx0 = p.x - 70; bx1 = p.x + 70;
-          by0 = p.y - 64; by1 = p.y + 26;
-        }
-        if (bx0 < x0) x0 = bx0;
-        if (bx1 > x1) x1 = bx1;
-        if (by0 < y0) y0 = by0;
-        if (by1 > y1) y1 = by1;
-        kxSum += k.x; kySum += k.y;
-      });
-      var kxAvg = kxSum / cls.length, kyAvg = kySum / cls.length;
-      var kScale = Math.min((safeR - safeL) / Math.max(1, x1 - x0), (safeB - safeT) / Math.max(1, y1 - y0));
-      var bcx = (x0 + x1) / 2, bcy = (y0 + y1) / 2;
-      var scx = (safeL + safeR) / 2, scy = (safeT + safeB) / 2;
-      // 平移视图中心，让站点包围盒居中到安全区；屏幕位移换算成画布逻辑位移
-      var dxLogic = (bcx - scx) / kxAvg, dyLogic = (bcy - scy) / kyAvg;
-      lon = x2lon(lon2x(lon, zoom) + dxLogic, zoom);
-      lat = y2lat(lat2y(lat, zoom) + dyLogic, zoom);
-      zoom = clamp(zoom + Math.log2(kScale), 7.2, 12);
-      if (Math.abs(kScale - 1) < 0.004 && Math.abs(bcx - scx) < 1 && Math.abs(bcy - scy) < 1) break;
-    }
-    return { lon: lon, lat: lat, zoom: zoom };
+    // 平面初值 + 倾斜屏幕位置数值迭代（纯计算由 js/state/map-engine.js 提供）
+    return MapEngine.computeOverview(STATIONS, {
+      safeL: safeL, safeR: safeR, safeT: safeT, safeB: safeB, W: W, H: H,
+      toView: toView, localScale: localScale, minZoom: 7.2, maxZoom: 12
+    });
   }
   // 最近一次应用的总览镜头：窗口尺寸变化时据此判断用户是否仍在总览态
   var overviewApplied = { lon: 0, lat: 0, zoom: 0 };
