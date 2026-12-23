@@ -8,7 +8,7 @@
 
 ## 入口
 
-- `index.html`：唯一展示端入口；`<head>` 首行内联启动控制器（`window.__dtBoot` 装配顺序固定：`station-data.js → basemap-data.js → admin-data.js → js/comm.js → js/link.js → js/state/map-nav.js → js/state/camera-motion.js → js/state/map-engine.js → js/state/detail-view.js → js/tiles/scheduler.js → js/app.js → js/shell.js`；`js/state/data-snapshot.js` 由静态 `<script>` 在启动控制器前引入，提供 `DT_STATE.DataSnapshot` 纯函数与 `__dtApp.applySnapshot` 数据入口（`js/vendor/pako.js` 已移出启动链）；`js/state/camera-motion.js` 提供 `DT_STATE.CameraMotion` 投影/平移/锚点缩放纯函数、`js/state/map-engine.js` 提供 `DT_STATE.MapEngine.computeOverview` 总览取景纯计算、`js/state/detail-view.js` 提供 `DT_STATE.DetailView` 详情页模板纯函数，供 `js/app.js` 复用）。
+- `index.html`：唯一展示端入口；`<head>` 首行内联启动控制器（`window.__dtBoot` 装配顺序固定：`station-data.js → basemap-data.js → admin-data.js → js/comm.js → js/link.js → js/state/map-nav.js → js/state/camera-motion.js → js/state/map-engine.js → js/state/detail-view.js → js/state/viewer-host.js → js/tiles/scheduler.js → js/app.js → js/shell.js`；`js/state/data-snapshot.js` 由静态 `<script>` 在启动控制器前引入，提供 `DT_STATE.DataSnapshot` 纯函数与 `__dtApp.applySnapshot` 数据入口（`js/vendor/pako.js` 已移出启动链）；`js/state/camera-motion.js` 提供 `DT_STATE.CameraMotion` 投影/平移/锚点缩放纯函数、`js/state/map-engine.js` 提供 `DT_STATE.MapEngine.computeOverview` 总览取景纯计算、`js/state/detail-view.js` 提供 `DT_STATE.DetailView` 详情页模板纯函数、`js/state/viewer-host.js` 提供 `DT_STATE.ViewerHost` 查看器宿主协议纯函数（错误标题/URL/浮层 insets/失败过滤/来源校验），供 `js/app.js` 复用）。
 - `js/app.js`：地图/详情/快捷键/关于面板装配，暴露只读调试钩子 `window.__dtApp` 与 `window.__dtBoot`。
 - `js/comm.js`：通讯抽象 `window.DTComm`（`getState/getConfig/setConfig/resetConfig/connect/disconnect/send/on/off`）；`resetConfig()` 重置为 `DEFAULT_CFG` 并持久化/派发 `config`，不触碰链路状态机。
 - `js/link.js`：链路面板 `window.DTLink`（`openDrawer/closeDrawer/isDrawerOpen/toast/refresh/resetConfig/exportDiag/diagPayload`）。
@@ -50,7 +50,7 @@
 ## 验收点
 
 ```bash
-node tools/check_static.mjs          # 静态门禁（26 JS 语法 + 必需路径 + CSP 内联哈希 + 查看器脚本顺序）
+node tools/check_static.mjs          # 静态门禁（27 JS 语法 + 必需路径 + CSP 内联哈希 + 查看器脚本顺序）
 npm run verify                        # 全量验收（static/unit/ui/shots/smoke/detail/state/perf(strict)/resource/release）
 ```
 
@@ -66,7 +66,7 @@ npm run verify                        # 全量验收（static/unit/ui/shots/smok
 `index.html` `<head>` 顶部：
 
 ```
-default-src 'self'; script-src 'self' 'sha256-gLyj7T2r4YsaLJP+xCAilzuBR5bJWFYl/vUn1BhgzkE='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: gt-res:; media-src 'self' blob:; font-src 'self' data:; connect-src 'self' gt-res: ws: wss:; worker-src 'self' blob:; frame-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'
+default-src 'self'; script-src 'self' 'sha256-aRa/1U7vFm+dH8HTvgpYrhLI/JVlCW0DvRejpWildUc='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: gt-res:; media-src 'self' blob:; font-src 'self' data:; connect-src 'self' gt-res: ws: wss:; worker-src 'self' blob:; frame-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'
 ```
 
 - 内联脚本：全页仅 1 段内联 `<script>`（启动控制器），按内容 sha256（base64）白名单放行，**不使用 `script-src 'unsafe-inline'`**；页内无内联事件属性（`onclick=` 等 0 处）。动态注入的 8 个运行脚本经 `'self'` 放行。

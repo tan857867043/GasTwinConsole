@@ -22,9 +22,11 @@
   var CamMotion = NAV_NS ? NAV_NS.CameraMotion : null;
   var MapEngine = NAV_NS ? NAV_NS.MapEngine : null;
   var DetailTpl = NAV_NS ? NAV_NS.DetailView : null;
+  var ViewerHost = NAV_NS ? NAV_NS.ViewerHost : null;
   if (!CamMotion) throw new Error('CameraMotion 未加载（检查 js/state/camera-motion.js 加载顺序）');
   if (!MapEngine) throw new Error('MapEngine 未加载（检查 js/state/map-engine.js 加载顺序）');
   if (!DetailTpl) throw new Error('DetailView 未加载（检查 js/state/detail-view.js 加载顺序）');
+  if (!ViewerHost) throw new Error('ViewerHost 未加载（检查 js/state/viewer-host.js 加载顺序）');
   var dataRevision = 0;
   function navState() { return navMachine ? navMachine.getState() : null; }
   function navSend(ev) {
@@ -1856,20 +1858,12 @@
     while (viewerWaiters.length) { var fn = viewerWaiters.shift(); try { fn(); } catch (err) {} }
   }
   /* ---- 查看器显式失败态（R-01）：任何加载失败/超时都不再静默等待，给出错误码、原因与恢复入口 ---- */
-  var VIEWER_ERR_TITLE = {
-    VIEWER_TIMEOUT: '三维引擎启动超时',
-    VIEWER_LOAD_FAIL: '三维视图加载失败',
-    VIEWER_BUILD_TIMEOUT: '站场模型构建超时',
-    WEBGL_INIT_FAIL: '三维渲染初始化失败',
-    WEBGL_CONTEXT_LOST: '三维渲染上下文丢失',
-    VIEWER_ERROR: '三维查看器异常'
-  };
   function renderViewerError() {
     if (!stageErr) return;
     var on = !!viewerError;
     stageErr.hidden = !on;
     if (!on) return;
-    $('#stageErrTitle').textContent = VIEWER_ERR_TITLE[viewerError.code] || '三维模型加载失败';
+    $('#stageErrTitle').textContent = ViewerHost.errorTitle(viewerError.code);
     $('#stageErrMsg').textContent = viewerError.message || '未知错误';
     $('#stageErrCode').textContent = '错误码 ' + viewerError.code;
   }
@@ -2038,8 +2032,7 @@
     wv.addEventListener('did-finish-load', function () { onViewerLoad(); });
     wv.addEventListener('did-fail-load', function (e) {
       // 仅关心主框架加载失败（子资源 -3 ABORTED 等忽略）
-      if (e && e.isMainFrame === false) return;
-      if (e && e.errorCode === -3) return;
+      if (!ViewerHost.isMainFrameLoadFailure(e)) return;
       setViewerError('VIEWER_LOAD_FAIL', '三维视图页面加载失败（' + (e && e.errorDescription ? e.errorDescription : '网络或文件不可读') + '）');
     });
     wv.addEventListener('render-process-gone', function (e) {
@@ -2077,15 +2070,17 @@
   // 让右下角的视角工具条让开浮层（否则 1600×900 下会被运行监视面板整块盖住）
   function postViewerInsets() {
     if (!viewerReady) return;
-    var right = 0, bottom = 0;
+    var panel = null;
     if (detailOpen) {
-      var panel = $('.dt-right');
-      if (panel && panel.getBoundingClientRect().width > 0) {
-        right = Math.max(0, Math.round(window.innerWidth - panel.getBoundingClientRect().left + 10));
-        bottom = 48;   // 让开三维区右下角的「返回」按钮
-      }
+      var el = $('.dt-right');
+      if (el && el.getBoundingClientRect().width > 0) panel = el.getBoundingClientRect();
     }
-    viewerPost({ type: 'pf-viewer-inset', right: right, bottom: bottom });
+    var ins = ViewerHost.insets({
+      detailOpen: detailOpen && !!panel,
+      panelLeft: panel ? panel.left : null,
+      innerWidth: window.innerWidth
+    });
+    viewerPost({ type: 'pf-viewer-inset', right: ins.right, bottom: ins.bottom });
   }
 
   // 三维视图只加载一次，后续通过消息切换站场，避免每次进入都重新解析 3D 引擎。
@@ -2096,7 +2091,7 @@
     lastSceneId = null;
     sceneReadyId = null;
     viewerCached = {};
-    viewerSetSrc(EDITOR + '&viewer=1');
+    viewerSetSrc(ViewerHost.viewerSrc(EDITOR));
   }
   function switchViewerStation(st) {
     if (!st) return;
@@ -2105,7 +2100,7 @@
       pendingStation = st.id;
       lastSceneId = null;
       showStageSkel(st);
-      viewerSetSrc(EDITOR + '&viewer=1');
+      viewerSetSrc(ViewerHost.viewerSrc(EDITOR));
       return;
     }
     if (!viewerReady || !viewerReadyToPost()) {
@@ -2250,7 +2245,7 @@
   if (!isWebview) {
     window.addEventListener('message', function (e) {
       // 只接受内嵌查看器窗口发来的事件，避免同页其它脚本伪造 pf-* 指令
-      if (e.source !== modelFrame.contentWindow) return;
+      if (!ViewerHost.isViewerEvent(e, modelFrame.contentWindow)) return;
       onViewerEvent(e.data);
     });
   }
