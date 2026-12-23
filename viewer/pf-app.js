@@ -13596,7 +13596,10 @@
   };
   function loopPausedNow() {
     if (document.hidden) return true;   // 页面不可见（最小化/切后台/宿主隐藏）：rAF 本来就不触发，停掉调度不空转
-    if (VIEWER && viewerPaused && !(pfHolo && pfHolo.on)) return true;
+    if (VIEWER && viewerPaused && !(pfHolo && pfHolo.on)) {
+      // 暂停时若点云正在淡出，继续跑主循环直到它真正销毁（否则停在半透明粒子态，下次进站又露出来）
+      if (!(pfPreview && pfPreview.pts && pfPreview.target === 0 && pfPreview.opacity > 0.001)) return true;
+    }
     return false;
   }
   var loopRaf = 0, loopOn = false;
@@ -13613,7 +13616,7 @@
   }
   var pfPreview = { pts: null, mat: null, pivot: null, opacity: 0, target: 0, baseSize: 0.4, token: 0, last: 0,
     userMoved: false, yMin: 0, yMax: 1, floatAmp: 0.05, n: 0,
-    holo: 0, holoTarget: 0 };   // 点云预览状态（首帧 loop 同步执行前就要就绪）；userMoved=等待期用户是否手动动过镜头
+    holo: 0, holoTarget: 0, fadeRate: 0.95 };   // 点云预览状态（首帧 loop 同步执行前就要就绪）；userMoved=等待期用户是否手动动过镜头
   // 让出主线程一帧：先等 rAF（主循环渲染一帧、处理输入事件），再排一个宏任务，保证真正画过一帧后继续。
   // 兜底 20ms：WebView 未显示/后台节流时 rAF 可能长时间不回调，旧值 80ms 会让分片预热退化成每片空等 80ms
   // （ZX-04 有 43 个材质分片 → 预热被拖到 ~4s，模型迟迟不出现）。
@@ -14689,14 +14692,16 @@
     if (pfPreview.mat) { try { pfPreview.mat.dispose(); } catch (e) {} }
     pfPreview.pts = null; pfPreview.mat = null; pfPreview.pivot = null;
     pfPreview.opacity = 0; pfPreview.target = 0; pfPreview.n = 0;
-    pfPreview.holo = 0; pfPreview.holoTarget = 0;
+    pfPreview.holo = 0; pfPreview.holoTarget = 0; pfPreview.fadeRate = 0.95;
+    if (window.__pfPreviewShownFor) window.__pfPreviewShownFor = '';
   }
   function pfClearPreview() {
     pfPreview.token++;
     pfDisposePreview();
   }
-  function pfFadePreview() {
-    if (pfPreview.pts) { pfPreview.target = 0; pfPreview.holoTarget = 1; }
+  // fast=true：命中缓存时播放缩短版全息（约 1.6s），点云需要更快淡出，否则全息已结束粒子还挂在画面上
+  function pfFadePreview(fast) {
+    if (pfPreview.pts) { pfPreview.target = 0; pfPreview.holoTarget = 1; pfPreview.fadeRate = fast ? 2.8 : 0.95; }
   }
   // 点云着色器：柔光圆点 + 每点闪烁 + 上下漂浮 + 自下而上循环的扫描光带（纯程序化，不依赖贴图）
   function pfPreviewMat(size) {
@@ -14808,7 +14813,7 @@
     var dt = pfPreview.last ? Math.min(0.1, Math.max(0, (t - pfPreview.last) / 1000)) : 0.016;
     pfPreview.last = t;
     if (pfPreview.opacity < pfPreview.target) pfPreview.opacity = Math.min(pfPreview.target, pfPreview.opacity + dt * 3.2);
-    else if (pfPreview.opacity > pfPreview.target) pfPreview.opacity = Math.max(pfPreview.target, pfPreview.opacity - dt * 0.95);
+    else if (pfPreview.opacity > pfPreview.target) pfPreview.opacity = Math.max(pfPreview.target, pfPreview.opacity - dt * (pfPreview.fadeRate || 0.95));
     pfPreview.holo += (pfPreview.holoTarget - pfPreview.holo) * Math.min(1, dt * 3.2);
     var u = pfPreview.mat && pfPreview.mat.uniforms;
     if (u) {
@@ -16192,6 +16197,9 @@
           var ta = performance.now();
           applyStationView(id, cfg.model, true);
           var tb = performance.now();
+          // 命中缓存也可能是在等待后台预构建时已经显示过本站点云（点击时预加载还在建）：必须先让点云淡出，
+          // 否则短版全息结束后实心场景上会一直叠着一层粒子（表现为“加载完了但还有粒子”）
+          try { pfFadePreview(true); } catch (ePvf) {}
           pfHoloStart(true, true);
           var tc = performance.now();
           requestAnimationFrame(function () {
