@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "generatedAt": "2026-12-23T04:40:33.054Z",
+  "generatedAt": "2026-12-23T11:13:24.929Z",
   "stations": [
     {
       "code": "CK-01",
@@ -16,15 +16,31 @@
     },
     {
       "code": "PJ-03",
-      "complete": false,
-      "pkg": null,
-      "res": null
+      "complete": true,
+      "pkg": {
+        "name": "PJ-03.pkg",
+        "size": 187253,
+        "sha256": "1a10c915893b256c79852b1f671967417b822f3bf071ea7e0e91975122482610"
+      },
+      "res": {
+        "name": "PJ-03.res",
+        "size": 22903858,
+        "sha256": "d71bcdf04fd591081a7ab9c4b0c2545464d631931335136b77b1c84e11d468f7"
+      }
     },
     {
       "code": "ZX-04",
-      "complete": false,
-      "pkg": null,
-      "res": null
+      "complete": true,
+      "pkg": {
+        "name": "ZX-04.pkg",
+        "size": 258600,
+        "sha256": "101d82bc34508b79dfed6aa534301f0c5c10d045d77d5bf0f6e6844893e7584d"
+      },
+      "res": {
+        "name": "ZX-04.res",
+        "size": 57773367,
+        "sha256": "7731e6331efd0e5d788f55d479c7dba40662e0e6aaa0f76f4fc46d83be9e046c"
+      }
     },
     {
       "code": "WZ-05",
@@ -50,8 +66,6 @@
   "missing": [
     "CK-01",
     "NB-02",
-    "PJ-03",
-    "ZX-04",
     "WP-06"
   ]
 }
