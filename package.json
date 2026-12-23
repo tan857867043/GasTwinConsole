@@ -8,7 +8,11 @@
   "author": "GasTwin",
   "scripts": {
     "start": "electron .",
+    "check": "node tools/check_static.mjs",
     "smoke": "electron . --smoke-test",
+    "detail": "electron . --detail-test",
+    "verify": "node tools/verify_all.mjs",
+    "clean": "node tools/clean.mjs",
     "pack": "electron-builder --dir",
     "dist": "electron-builder --win dir",
     "release": "electron-builder --win dir && node tools/make_release.mjs"

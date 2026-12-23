@@ -79,7 +79,7 @@ app.whenReady().then(async () => {
 
   // 清空长任务后切站
   await win.webContents.executeJavaScript('window.__long.length=0');
-  await win.webContents.executeJavaScript(`document.getElementById('dtNext').click()`);
+  await win.webContents.executeJavaScript(`window.__dtApp.stepStation(1)`);
   await sleep(3500);
   const longs = JSON.parse(await win.webContents.executeJavaScript('JSON.stringify(window.__long)'));
   const scene2 = await win.webContents.executeJavaScript('document.body.dataset.scene');

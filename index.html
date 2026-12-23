@@ -133,6 +133,7 @@ html, body { margin: 0; background: #040e1f; }
       <span class="hd-glow" aria-hidden="true"></span>
     </div>
     <div class="hd-side hd-right">
+      <span class="hd-demo" data-demo-label hidden>演示数据</span>
       <button class="hd-gear" id="menuBtn" type="button" title="设置 (F10)" aria-label="设置">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
       </button>
@@ -359,6 +360,21 @@ html, body { margin: 0; background: #040e1f; }
               <div class="sk-steps" id="skelSteps">
                 <span>读取站场配置</span><span>构建管网拓扑</span><span>实例化设备模型</span><span>渲染输出</span>
               </div>
+            </div>
+          </div>
+        </div>
+        <!-- 查看器显式失败态：加载失败/超时/WebGL 上下文丢失时显示，给出原因与恢复入口 -->
+        <div class="stage-err" id="stageErr" hidden role="alert" aria-live="assertive">
+          <div class="se-box">
+            <i class="se-ico" aria-hidden="true">!</i>
+            <div class="se-main">
+              <b id="stageErrTitle">三维模型加载失败</b>
+              <p id="stageErrMsg">—</p>
+              <span class="se-code" id="stageErrCode"></span>
+            </div>
+            <div class="se-ops">
+              <button type="button" class="btn primary sm" id="stageErrRetry">重试</button>
+              <button type="button" class="btn sm" id="stageErrBack">返回总览</button>
             </div>
           </div>
         </div>

@@ -40,8 +40,50 @@
 
   /* ---------------- 渲染 ---------------- */
   const app = document.getElementById('app');
+  // 早期回执通道：渲染器初始化失败时 pfReply 还未定义，需要一条不依赖后续代码的上报路径
+  function pfEarlyReply(d) {
+    if (window.__viewerBridge && typeof window.__viewerBridge.post === 'function') {
+      try { window.__viewerBridge.post(d); return; } catch (err) {}
+    }
+    try { window.parent.postMessage(d, location.protocol === 'file:' ? '*' : location.origin); } catch (err) {}
+  }
+  // 致命失败：向宿主回执 pf-viewer-error，并在视图内直接给出可读错误页（不再白屏/黑屏）
+  function pfFatal(code, message) {
+    window.__pfViewerFatal = { code: code, message: message, at: Date.now() };
+    pfEarlyReply({ type: 'pf-viewer-error', code: code, message: message, fatal: true });
+    try {
+      if (!app) return;
+      app.innerHTML = '';
+      var box = document.createElement('div');
+      box.setAttribute('role', 'alert');
+      box.style.cssText = 'position:absolute;inset:0;display:flex;align-items:center;justify-content:center;padding:32px;background:radial-gradient(120% 100% at 50% 42%,#0a2244 0%,#05142c 55%,#030d1e 100%);color:#dbe9f6;font:15px/1.8 "Microsoft YaHei","PingFang SC",sans-serif;text-align:center;z-index:9999;';
+      box.innerHTML = '<div><div style="font-size:18px;font-weight:600;margin-bottom:8px;">三维视图初始化失败</div>' +
+        '<div style="color:#9db4c8;">' + String(message || '').replace(/[<>]/g, '') + '</div>' +
+        '<div style="color:#6f88a3;font-size:13px;margin-top:10px;">错误码：' + String(code || '') + '。请检查显卡驱动或点击宿主「重试」。</div></div>';
+      app.appendChild(box);
+    } catch (e) {}
+  }
   // 截图导出（exportPNG）会先 render 再 toDataURL，同一任务内可读，无需常开缓冲
-  const renderer = new T.WebGLRenderer({ antialias: true, preserveDrawingBuffer: false });
+  let renderer;
+  try {
+    renderer = new T.WebGLRenderer({ antialias: true, preserveDrawingBuffer: false });
+  } catch (err) {
+    pfFatal('WEBGL_INIT_FAIL', '当前环境无法创建 WebGL 渲染上下文（' + (err && err.message ? err.message : '未知原因') + '）');
+    throw err;
+  }
+  // 上下文丢失/恢复：阻止默认行为让浏览器有机会恢复；丢失期间通知宿主显示可恢复错误态，恢复后回执复位
+  var pfCtxLost = false;
+  renderer.domElement.addEventListener('webglcontextlost', function (ev) {
+    ev.preventDefault();
+    pfCtxLost = true;
+    pfEarlyReply({ type: 'pf-viewer-error', code: 'WEBGL_CONTEXT_LOST', message: '三维渲染上下文丢失，正在尝试恢复…', recoverable: true });
+  }, false);
+  renderer.domElement.addEventListener('webglcontextrestored', function () {
+    pfCtxLost = false;
+    try { resize(); } catch (e) {}
+    try { applyQuality(); } catch (e) {}
+    pfEarlyReply({ type: 'pf-viewer-restored' });
+  }, false);
   renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
   renderer.setSize(app.clientWidth, app.clientHeight);
   renderer.shadowMap.enabled = true;
@@ -14353,12 +14395,15 @@
   }
 
   function resize() {
-    const w = app.clientWidth, h = app.clientHeight;
+    // 折叠/隐藏瞬间视口可能为 0，防 0 容错避免 aspect=NaN 让相机投影矩阵失效
+    const w = Math.max(1, app.clientWidth), h = Math.max(1, app.clientHeight);
     camera.aspect = w / h;
     camera.updateProjectionMatrix();
     renderer.setSize(w, h);
     postSetSize(w, h);
     aoSetSize(w, h);
+    // 视口变化（含跨屏 DPI 变化）后按自适应质量档重算像素比
+    try { applyQuality(); } catch (eA) {}
     // 视口变化且用户尚未手动操作时，重新计算当前初始概览取景距离
     try { pfOnViewportResize(); } catch (e) {}
   }

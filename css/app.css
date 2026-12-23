@@ -99,6 +99,17 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 1px s
 .hd-gear:hover { color: #ffffff; filter: drop-shadow(0 0 8px rgba(80, 190, 255, .85)); }
 .hd-gear:hover svg { transform: rotate(45deg); }
 .hd-gear.on { color: #9fe9ff; filter: drop-shadow(0 0 10px rgba(80, 190, 255, .9)); }
+/* 演示数据标识：固定在标题栏右侧，提醒现场当前数值为演示样例而非实时生产数据 */
+.hd-demo {
+  margin-left: auto; margin-right: 14px; align-self: center; flex: 0 0 auto;
+  padding: 4px 12px; border: 1px solid rgba(255, 190, 90, .55); border-radius: 3px;
+  background: rgba(255, 170, 60, .12); color: #ffd28a;
+  font: 600 14px/1.2 var(--font); letter-spacing: .08em; white-space: nowrap;
+  text-shadow: 0 0 8px rgba(255, 180, 80, .35);
+  -webkit-app-region: no-drag;
+}
+.hd-demo[hidden] { display: none; }
+.hd-right .hd-gear { margin-left: 0; }
 .hd-hidden-controls { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); opacity: 0; pointer-events: none; }
 
 /* 官方标题栏装饰贴图（取自山海鲸原型「大标题.png」，1889×81 透明底）：整条顶栏的梯形牌 + 2 条橙色斜纹 + 两侧科技线条 + 角标一体成型 */
@@ -540,6 +551,29 @@ body.detail-open #menuSiteGroup { display: block; }
   color: var(--txt-2); transition: opacity .28s; pointer-events: none;
 }
 .skel.hide { opacity: 0; visibility: hidden; }
+/* 查看器显式失败态：覆盖三维舞台，给出失败原因 + 重试 / 返回入口（不再静默等待） */
+.stage-err {
+  position: absolute; inset: 0; z-index: 8; display: flex; align-items: center; justify-content: center;
+  padding: 32px; background: radial-gradient(120% 100% at 50% 42%, rgba(10, 34, 68, .92) 0%, rgba(5, 20, 44, .96) 60%, rgba(3, 13, 30, .98) 100%);
+  color: var(--txt-2); text-align: left;
+}
+.stage-err[hidden] { display: none; }
+.stage-err .se-box {
+  display: flex; align-items: center; gap: 16px; max-width: 620px; padding: 18px 22px;
+  border: 1px solid rgba(255, 93, 108, .5); border-radius: 4px;
+  background: rgba(8, 20, 38, .92); box-shadow: 0 14px 40px rgba(0, 0, 0, .55);
+}
+.stage-err .se-ico {
+  flex: 0 0 auto; width: 34px; height: 34px; display: grid; place-items: center; border-radius: 50%;
+  border: 1.5px solid rgba(255, 120, 130, .8); color: #ff98a2; font: 700 20px/1 var(--tech); font-style: normal;
+  background: rgba(255, 93, 108, .1);
+}
+.stage-err .se-main { flex: 1 1 auto; min-width: 0; }
+.stage-err .se-main b { display: block; font-size: 17px; color: #ffd3d7; margin-bottom: 4px; }
+.stage-err .se-main p { margin: 0; font-size: 14px; line-height: 1.6; color: #c7d6e4; word-break: break-word; }
+.stage-err .se-code { display: inline-block; margin-top: 6px; font: 12px/1.4 var(--mono); color: #8fa4ba; letter-spacing: .04em; }
+.stage-err .se-ops { flex: 0 0 auto; display: flex; flex-direction: column; gap: 8px; }
+.stage-err .se-ops .btn { min-width: 84px; justify-content: center; }
 .skel-inner {
   position: absolute; top: 0; bottom: 0; left: calc(var(--dt-left-w) + 18px); right: calc(var(--dt-right-w) + 18px);
 }

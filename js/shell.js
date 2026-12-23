@@ -15,16 +15,16 @@
     });
   }
 
-  /* ---------------- 占位数据（只保留字段名与结构，数值位统一以 "—" 呈现） ---------------- */
+  /* ---------------- 占位数据（只保留字段名与结构，数值位统一以 "—" 呈现） ----------------
+     管段名称等业务标识一律从 GAS_DATA 派生（单一数据源），不再在本文件重复硬编码。 */
+  function linkNames() {
+    var g = global.GAS_DATA;
+    if (!g || !Array.isArray(g.links) || !g.links.length) return [];
+    return g.links.map(function (l) { return l.name || (l.a + '—' + l.b); });
+  }
   var PLACEHOLDER = {
-    // 管线段压力排行：管段名称为项目数据
-    pressures: [
-      { name: '渡口河—南坝' },
-      { name: '南坝—屏锦' },
-      { name: '屏锦—忠县' },
-      { name: '忠县—万州' },
-      { name: '万州—配气' }
-    ],
+    // 管线段压力排行：管段名称来自 GAS_DATA.links
+    get pressures() { return linkNames().map(function (name) { return { name: name }; }); },
     // 月度输量对比：保留月份轴
     compare: {
       months: ['一月', '二月', '三月', '四月', '五月', '六月', '七月']
@@ -217,11 +217,13 @@
     }
   }
 
-  /* ---------------- 管线段压力排行（管段名称为项目数据，数值占位） ---------------- */
+  /* ---------------- 管线段压力排行（管段名称来自单一数据源，数值占位） ---------------- */
   function renderLinkBars() {
     var box = $('#linkBars');
     if (!box) return;
-    box.innerHTML = PLACEHOLDER.pressures.map(function (p) {
+    var list = PLACEHOLDER.pressures;
+    if (!list.length) { box.innerHTML = '<div class="list-empty">暂无管段数据</div>'; return; }
+    box.innerHTML = list.map(function (p) {
       return '<div class="bl-row" title="' + esc(p.name) + '">' +
         '<span class="bl-name">' + esc(p.name) + '</span>' +
         '<div class="bl-track"></div>' +
@@ -334,14 +336,28 @@
     });
   }
 
+  /* ---------------- 演示数据标识 ----------------
+     数据层声明 dataMode=DEMO 时在标题栏固定展示标识，避免现场把演示样例误读为实时生产数据；
+     接入真实数据源后把 meta.dataMode 改为 'LIVE'（或删除），标识自动隐藏。 */
+  function renderDemoLabel() {
+    var el = $('[data-demo-label]');
+    if (!el) return;
+    var meta = (global.GAS_DATA && global.GAS_DATA.meta) || {};
+    var demo = meta.dataMode === 'DEMO';
+    el.hidden = !demo;
+    el.title = demo ? (meta.source || '当前为演示数据，非实时生产数据') : '';
+  }
+
   function init() {
     fillStationMenu();
     bindMenus();
     bindSplitters();
     bindToggles();
     bindTabs();
+    renderDemoLabel();
     renderOverview();
-    renderProps(global.GAS_DATA ? GAS_DATA.stations[0].id : null);
+    var firstSt = global.GAS_DATA && global.GAS_DATA.stations && global.GAS_DATA.stations[0];
+    renderProps(firstSt ? firstSt.id : null);
     document.addEventListener('dt:hover', function (e) { if (e.detail && e.detail.id) renderProps(e.detail.id); });
     document.addEventListener('dt:select', function (e) { if (e.detail && e.detail.id) renderProps(e.detail.id); });
     startFps();

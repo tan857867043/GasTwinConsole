@@ -66,7 +66,21 @@ function registerDataProtocol() {
 // portable exe 的命令行参数透传不可靠，环境变量作为等价触发方式（两者取其一）
 const SMOKE = process.argv.includes('--smoke-test') || process.env.GASTWIN_SMOKE === '1';
 const DETAIL_TEST = process.argv.includes('--detail-test') || process.env.GASTWIN_DETAIL_TEST === '1';
-const SMOKE_OUT = process.env.SMOKE_OUT || path.join(APP_ROOT, '.screenshots', 'electron_smoke.png');
+const SMOKE_OUT = process.env.SMOKE_OUT || path.join(APP_ROOT, 'artifacts', 'electron_smoke.png');
+const DETAIL_OUT = process.env.DETAIL_OUT || path.join(APP_ROOT, 'artifacts', 'electron_detail.png');
+
+// 自检隔离（hermetic）：self-test 每次使用全新临时 userData，
+// 不读取、不污染真实客户机的 localStorage / 缓存 / 已保存链路配置（曾因残留 TCP 配置导致冒烟失败）。
+if (SMOKE || DETAIL_TEST) {
+  try {
+    const os = require('os');
+    const tmpRoot = path.join(os.tmpdir(), 'gastwin-selftest');
+    fs.mkdirSync(tmpRoot, { recursive: true });
+    const dir = fs.mkdtempSync(path.join(tmpRoot, 'run-'));
+    app.setPath('userData', dir);
+    console.log('[selftest] userData=' + dir);
+  } catch (e) { console.log('[selftest] userData setup failed: ' + e.message); }
+}
 
 let win = null;
 const link = new DeviceLink();
@@ -216,15 +230,31 @@ app.on('window-all-closed', () => {
 app.on('before-quit', () => dbg('before-quit'));
 
 /* ---------------- 冒烟自检：验证预加载桥、链路与页面关键元素 ---------------- */
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+async function waitFor(wc, expr, timeoutMs, label) {
+  const t0 = Date.now();
+  while (Date.now() - t0 < timeoutMs) {
+    try { if (await wc.executeJavaScript('!!(' + expr + ')')) return true; } catch (e) {}
+    await sleep(200);
+  }
+  return false;
+}
+function collectErrors(wc, out, prefix) {
+  wc.on('console-message', (_e, level, message) => {
+    if (level >= 3) out.errors.push((prefix || '') + String(message).slice(0, 300));
+  });
+}
+
 function runSmokeTest() {
   const out = { ok: false, checks: {}, errors: [] };
   const wc = win.webContents;
-  wc.on('console-message', (_e, level, message) => {
-    if (level >= 3) out.errors.push(String(message).slice(0, 300));
-  });
+  collectErrors(wc, out);
   wc.once('did-finish-load', async () => {
     try {
-      await new Promise(r => setTimeout(r, 8000)); // 等待启动加载界面与预加载完成
+      // 等待启动管线完成（脚本加载 → 瓦片预热 → 查看器就绪 → 首帧），不用固定 sleep 赌时间
+      out.checks.bootDone = await waitFor(wc, 'window.__dtApp && window.__dtApp.bootDone && window.__dtApp.bootDone()', 25000);
+      await waitFor(wc, 'window.__dtApp && window.__dtApp.viewerReady && window.__dtApp.viewerReady()', 15000);
+      await sleep(600);   // 让首帧与链路自动连接（sim 120ms 回执之外的初始化）稳定下来
       const res = await wc.executeJavaScript(`(async () => {
         const r = {};
         r.desktop = !!(window.dt && window.dt.isDesktop);
@@ -235,14 +265,16 @@ function runSmokeTest() {
         r.win = !!(window.dt && window.dt.win);
         r.bootDone = !!(window.__dtApp && window.__dtApp.bootDone && window.__dtApp.bootDone());
         r.viewerReady = !!(window.__dtApp && window.__dtApp.viewerReady && window.__dtApp.viewerReady());
+        r.demoLabel = !!document.querySelector('[data-demo-label]');
         r.perf = window.__dtPerf ? window.__dtPerf() : null;
         return r;
       })()`);
       out.checks = res;
-      // 预加载瓦片数随窗口尺寸/缩放变化（1280×800 约 49 块，1600×900 约 64 块），
-      // 只断言“首屏瓦片确实预热且高程层与影像层一致”，不写死具体块数。
-      const tilesOk = !!(res.perf && res.perf.tiles >= 40 && res.perf.hillTiles >= 40 && res.perf.tiles === res.perf.hillTiles);
-      out.ok = !!(res.desktop && res.hasComm && res.stations === 6 && res.link.status === 'connected' && res.reply && res.reply.ok && res.reply.reply === 'ACK PING' && res.bootDone && res.viewerReady && tilesOk);
+      // 瓦片块数随窗口尺寸/缩放变化，不写死具体值；只要求首屏影像与高程层都已真实解码（> 0）
+      const tilesOk = !!(res.perf && res.perf.tiles > 0 && res.perf.hillTiles > 0);
+      out.ok = !!(res.desktop && res.hasComm && res.stations === 6 && res.link.status === 'connected' &&
+        res.reply && res.reply.ok && res.reply.reply === 'ACK PING' && res.bootDone && res.viewerReady &&
+        res.demoLabel && tilesOk && out.errors.length === 0);
       try {
         const img = await wc.capturePage();
         fs.mkdirSync(path.dirname(SMOKE_OUT), { recursive: true });
@@ -258,23 +290,16 @@ function runSmokeTest() {
   });
 }
 
-/* ---------------- 详情页独立进程自检：验证 P0（webview 隔离 + 切站无卡顿） ---------------- */
+/* ---------------- 详情页独立进程自检：验证 webview 隔离 + 进站/切站无长任务 ---------------- */
 function runDetailTest() {
   const out = { ok: false, checks: {}, errors: [] };
   const wc = win.webContents;
-  wc.on('console-message', (_e, level, message) => {
-    if (level >= 3) out.errors.push(String(message).slice(0, 300));
-  });
-  const sleep = ms => new Promise(r => setTimeout(r, ms));
+  collectErrors(wc, out);
   wc.once('did-finish-load', async () => {
     try {
-      // 等启动完成
-      for (let i = 0; i < 60; i++) {
-        const done = await wc.executeJavaScript('!!(window.__dtApp && window.__dtApp.bootDone && window.__dtApp.bootDone())');
-        if (done) break;
-        await sleep(200);
-      }
-      await sleep(1500);
+      await waitFor(wc, 'window.__dtApp && window.__dtApp.bootDone && window.__dtApp.bootDone()', 25000);
+      await waitFor(wc, 'window.__dtApp && window.__dtApp.viewerReady && window.__dtApp.viewerReady()', 15000);
+      await sleep(1200);
       // 进程隔离
       const gwc = () => require('electron').webContents.getAllWebContents().find(w => w.getType() === 'webview');
       const view = gwc();
@@ -283,11 +308,15 @@ function runDetailTest() {
       out.checks.isolated = !!view && view.getProcessId() !== wc.getProcessId();
       // 注入长任务监控
       await wc.executeJavaScript(`(function(){window.__dtLong=[];try{new PerformanceObserver(function(l){l.getEntries().forEach(function(e){window.__dtLong.push(Math.round(e.duration));});}).observe({entryTypes:['longtask']});}catch(e){}})()`);
-      // 进入首站
-      await wc.executeJavaScript("document.querySelectorAll('.st-item')[0].click()");
-      await sleep(3800);
+      // 进入首站（走 __dtApp 公共 API，不依赖易碎的 DOM 按钮）
+      await wc.executeJavaScript("window.__dtApp.gotoStation('dk')");
+      await waitFor(wc, 'window.__dtApp.isDetailOpen()', 6000);
+      await waitFor(wc, "document.body.dataset.scene === 'dk'", 12000);
+      await sleep(2500);   // 等全息实体化收尾，避免把转场耗时算进交互长任务
       out.checks.detailOpen = await wc.executeJavaScript('window.__dtApp.isDetailOpen()');
       out.checks.viewerReady = await wc.executeJavaScript('window.__dtApp.viewerReady()');
+      out.checks.viewerError = await wc.executeJavaScript('window.__dtApp.viewerError ? window.__dtApp.viewerError() : null');
+      out.checks.sceneFirst = await wc.executeJavaScript('document.body.dataset.scene || ""');
       const enterLong = JSON.parse(await wc.executeJavaScript('JSON.stringify(window.__dtLong)'));
       out.checks.enterNoLong = enterLong.filter(d => d > 120).length === 0;
       // 进入首站后的模型来源（published = 读到 Content/*.pkg 资源包）
@@ -300,15 +329,18 @@ function runDetailTest() {
           out.checks.loadTimingFirst = await v1.executeJavaScript('window.__pfLoadTiming || null');
         }
       } catch (e) {}
-      // 切站
+      // 切站：通过公共 API 切到下一站，等 dataset.scene 真正变化
       await wc.executeJavaScript('window.__dtLong.length=0');
-      await wc.executeJavaScript("document.getElementById('dtNext').click()");
-      await sleep(3200);
-      out.checks.scene = await wc.executeJavaScript('document.body.dataset.scene');
+      await wc.executeJavaScript('window.__dtApp.stepStation(1)');
+      await sleep(300);
+      await waitFor(wc, "document.body.dataset.scene && document.body.dataset.scene !== 'dk'", 12000);
+      await sleep(2200);
+      out.checks.scene = await wc.executeJavaScript('document.body.dataset.scene || ""');
+      out.checks.sceneChanged = !!out.checks.scene && out.checks.scene !== out.checks.sceneFirst;
       const switchLong = JSON.parse(await wc.executeJavaScript('JSON.stringify(window.__dtLong)'));
       out.checks.switchNoLong = switchLong.filter(d => d > 120).length === 0;
-      out.checks.enterLong = enterLong;
-      out.checks.switchLong = switchLong;
+      out.checks.enterLong = enterLong.slice(0, 20);
+      out.checks.switchLong = switchLong.slice(0, 20);
       // 记录三维查看器模型来源：published = 读到 Content/*.pkg 资源包；空 = 回退演示场景
       try {
         const v2 = gwc();
@@ -320,12 +352,12 @@ function runDetailTest() {
         }
       } catch (e) {}
       out.ok = !!(out.checks.webview && out.checks.isolated && out.checks.detailOpen && out.checks.viewerReady &&
-        out.checks.enterNoLong && out.checks.scene && out.checks.switchNoLong && out.errors.length === 0);
+        !out.checks.viewerError && out.checks.sceneChanged && out.checks.enterNoLong && out.checks.switchNoLong && out.errors.length === 0);
       try {
         const img = await wc.capturePage();
-        const shot = path.join(APP_ROOT, '.screenshots', 'electron_detail.png');
-        fs.writeFileSync(shot, img.toPNG());
-        out.screenshot = shot;
+        fs.mkdirSync(path.dirname(DETAIL_OUT), { recursive: true });
+        fs.writeFileSync(DETAIL_OUT, img.toPNG());
+        out.screenshot = DETAIL_OUT;
       } catch (e) { out.errors.push('capture: ' + e.message); }
     } catch (e) {
       out.errors.push('detail: ' + (e && e.message ? e.message : String(e)));

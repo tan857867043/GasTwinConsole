@@ -62,7 +62,7 @@ async function main() {
   const detailJank = JSON.parse(await ev(`JSON.stringify({ clickT: window.__clickT, rafGaps: window.__jank.rafGaps, longTasks: window.__jank.longTasks, fps: window.__jank.fps, perf: window.__dtApp.perf(), skel: !document.getElementById('stageSkel').classList.contains('hide') })`));
   await ev(`(function(){ var J=window.__jank; J.rafGaps.length=0; J.longTasks.length=0; J.fps.length=0; })()`);
   // 详情内切站（需重建三维场景）
-  await ev("document.querySelector('#dtNext').click()");
+  await ev("window.__dtApp.stepStation(1)");
   await sleep(3200);
   const switchJank = JSON.parse(await ev(`JSON.stringify({ rafGaps: window.__jank.rafGaps, longTasks: window.__jank.longTasks, fps: window.__jank.fps, skel: !document.getElementById('stageSkel').classList.contains('hide') })`));
   console.log(JSON.stringify({ boot, zoomJank, detailJank, switchJank, logs: logs.slice(0, 10) }, null, 1));

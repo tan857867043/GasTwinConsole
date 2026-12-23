@@ -209,6 +209,7 @@
   // 总览取景：按当前画面尺寸自适应镜头（左右让开停靠面板、上方让开提示条、下方让开工具条），
   // 并把 2.5D 倾斜沙盘的 CSS 透视变换算进去，确保所有站点的标记与上方标签牌都落在可见安全区内。
   function overviewView() {
+    if (!STATIONS.length) return { lon: view.lon, lat: view.lat, zoom: view.zoom };
     var lons = STATIONS.map(function (s) { return s.lon; });
     var lats = STATIONS.map(function (s) { return s.lat; });
     var minLon = Math.min.apply(null, lons), maxLon = Math.max.apply(null, lons);
@@ -896,6 +897,8 @@
     while (netPts.length < LINKS.length) netPts.push({ a: { x: 0, y: 0 }, b: { x: 0, y: 0 } });
     for (var li = 0; li < LINKS.length; li++) {
       var l = LINKS[li], o = netPts[li], sa = GAS_DATA.byId[l.a], sb = GAS_DATA.byId[l.b];
+      // 数据不完整（管段引用了不存在的站场）时跳过该段，不让非法拓扑拖垮整张图
+      if (!sa || !sb) { o.a.x = NaN; o.b.x = NaN; continue; }
       var pa = toScreen(sa.lon, sa.lat), pb = toScreen(sb.lon, sb.lat);
       o.a.x = pa.x; o.a.y = pa.y; o.b.x = pb.x; o.b.y = pb.y;
     }
@@ -903,6 +906,7 @@
     ctx.lineCap = 'round';
     for (var i = 0; i < LINKS.length; i++) {
       var o = netPts[i];
+      if (!isFinite(o.a.x) || !isFinite(o.b.x)) continue;
       var mx = (o.a.x + o.b.x) / 2, my = (o.a.y + o.b.y) / 2;
       var dx = o.b.x - o.a.x, dy = o.b.y - o.a.y;
       var bend = Math.min(46, Math.hypot(dx, dy) * 0.13);
@@ -1536,12 +1540,14 @@
 
   function warpAt(x, y) {
     var w = $('#warp');
+    if (!w) return;
+    clearTimeout(warpTimer);
     w.style.left = x + 'px';
     w.style.top = y + 'px';
     w.classList.remove('on');
     void w.offsetWidth;
     w.classList.add('on');
-    setTimeout(function () { w.classList.remove('on'); }, 900);
+    warpTimer = setTimeout(function () { warpTimer = 0; w.classList.remove('on'); }, 900);
   }
 
   var DIVE_MS = 1350;          // 地图从总览俯冲到站点特写的时长
@@ -1578,6 +1584,8 @@
 
   function enterStation(s) {
     if (detailOpen) return;
+    detailSeq++;
+    var seq = detailSeq;
     activeId = s.id;
     var p = stationScreen.get(s.id);
     var sx = p ? p.x : W / 2, sy = p ? p.y : H / 2;
@@ -1601,7 +1609,9 @@
     if (enterTimer) clearTimeout(enterTimer);
     enterTimer = setTimeout(function () {
       enterTimer = null;
-      if (!detailOpen) openDetail(s);
+      // 代次不符（期间已被返回/切站接管）或已打开详情：丢弃这次迟到回调
+      if (seq !== detailSeq || detailOpen) return;
+      openDetail(s);
     }, MODEL_DELAY);
   }
 
@@ -1690,8 +1700,13 @@
   var detailView = $('#detailView');
   var stageSkel = $('#stageSkel');
   var modelFrame = $('#modelFrame');
+  var stageErr = $('#stageErr');
   var frameLoadedFor = null;
   var viewerReady = false;
+  var viewerError = null;    // 查看器显式失败态：{ code, message, at, recoverable }
+  var detailSeq = 0;         // 详情页代次令牌：快速进站/返回/切站时丢弃过期回调
+  var detailTimers = [];     // 详情生命周期内可取消的定时器
+  var warpTimer = 0;
   var pendingStation = null;
   var lastSceneId = null;   // 最近一次已请求构建的站场（防重复请求）
   var sceneReadyId = null;  // 查看器已确认建好的站场（收到 pf-viewer-switched 才更新）
@@ -1701,6 +1716,73 @@
   var viewerWaiters = [];  // 启动预加载等待三维引擎就绪
   function notifyViewerReady() {
     while (viewerWaiters.length) { var fn = viewerWaiters.shift(); try { fn(); } catch (err) {} }
+  }
+  /* ---- 查看器显式失败态（R-01）：任何加载失败/超时都不再静默等待，给出错误码、原因与恢复入口 ---- */
+  var VIEWER_ERR_TITLE = {
+    VIEWER_TIMEOUT: '三维引擎启动超时',
+    VIEWER_LOAD_FAIL: '三维视图加载失败',
+    VIEWER_BUILD_TIMEOUT: '站场模型构建超时',
+    WEBGL_INIT_FAIL: '三维渲染初始化失败',
+    WEBGL_CONTEXT_LOST: '三维渲染上下文丢失',
+    VIEWER_ERROR: '三维查看器异常'
+  };
+  function renderViewerError() {
+    if (!stageErr) return;
+    var on = !!viewerError;
+    stageErr.hidden = !on;
+    if (!on) return;
+    $('#stageErrTitle').textContent = VIEWER_ERR_TITLE[viewerError.code] || '三维模型加载失败';
+    $('#stageErrMsg').textContent = viewerError.message || '未知错误';
+    $('#stageErrCode').textContent = '错误码 ' + viewerError.code;
+  }
+  function setViewerError(code, message, recoverable) {
+    viewerError = { code: code || 'VIEWER_ERROR', message: message || '三维查看器发生错误', at: Date.now(), recoverable: !!recoverable };
+    renderViewerError();
+    try { console.warn('[viewer-error] ' + viewerError.code + ': ' + viewerError.message); } catch (err) {}
+  }
+  function clearViewerError() {
+    if (!viewerError) return;
+    viewerError = null;
+    renderViewerError();
+  }
+  // 重试：重置查看器宿主与状态，重新加载三维页；若详情页仍打开则自动切回当前站
+  function retryViewer() {
+    clearViewerError();
+    viewerReady = false;
+    lastSceneId = null;
+    sceneReadyId = null;
+    viewerCached = {};
+    viewerWaiters = [];
+    clearTimeout(skelTimer);
+    hideStageSkel();
+    try { modelFrame.setAttribute('src', 'about:blank'); } catch (err) {}
+    laterDetail(function () {
+      bootViewer();
+      if (detailOpen && currentStation) {
+        pendingStation = currentStation.id;
+        showStageSkel(currentStation, true);
+      }
+    }, 60);
+  }
+  // 详情生命周期内可取消定时器：openDetail/closeDetail 统一清理，代次不符的回调直接丢弃
+  function laterDetail(fn, ms) {
+    var seq = detailSeq;
+    var id = setTimeout(function () {
+      var i = detailTimers.indexOf(id);
+      if (i >= 0) detailTimers.splice(i, 1);
+      if (seq !== detailSeq) return;
+      fn();
+    }, ms);
+    detailTimers.push(id);
+    return id;
+  }
+  function cancelDetailTimers() {
+    while (detailTimers.length) clearTimeout(detailTimers.pop());
+  }
+  if (stageErr) {
+    var errRetry = $('#stageErrRetry'), errBack = $('#stageErrBack');
+    if (errRetry) errRetry.addEventListener('click', retryViewer);
+    if (errBack) errBack.addEventListener('click', closeDetail);
   }
   // 版本参数强制浏览器重新加载 viewer，避免缓存旧主题（改 viewer 时递增此值）
   var EDITOR = encodeURI('管道程序化建模工具.html') + '?v=20261222b';
@@ -1799,10 +1881,19 @@
       if (e.channel === 'pf-viewer-event') onViewerEvent(e.args[0]);
     });
     wv.addEventListener('did-finish-load', function () { onViewerLoad(); });
+    wv.addEventListener('did-fail-load', function (e) {
+      // 仅关心主框架加载失败（子资源 -3 ABORTED 等忽略）
+      if (e && e.isMainFrame === false) return;
+      if (e && e.errorCode === -3) return;
+      setViewerError('VIEWER_LOAD_FAIL', '三维视图页面加载失败（' + (e && e.errorDescription ? e.errorDescription : '网络或文件不可读') + '）');
+    });
     // console-message 仅供调试（默认静默）
     wv.addEventListener('console-message', function () {});
   } else {
     modelFrame.addEventListener('load', function () { onViewerLoad(); });
+    modelFrame.addEventListener('error', function () {
+      setViewerError('VIEWER_LOAD_FAIL', '三维视图页面加载失败（请检查 viewer 资源是否存在）');
+    });
   }
   function viewerSetSrc(url) { modelFrame.setAttribute('src', url); }
   function viewerPost(msg) {
@@ -1878,7 +1969,13 @@
       // 先显示加载层并让它完成一次绘制，再发消息触发场景重建。
       // 桌面端重建在独立进程，地图帧率不受影响；浏览器端仍会占用主线程，由加载层遮盖。
       showStageSkel(st);
-      skelTimer = setTimeout(function () { hideStageSkel(); }, SKEL_WATCHDOG_BUILD_MS);
+      skelTimer = setTimeout(function () {
+        hideStageSkel();
+        // 构建回执始终没来：不再静默收起加载层，转成显式失败态，用户可以重试或返回
+        if (sceneReadyId !== st.id && lastSceneId === st.id) {
+          setViewerError('VIEWER_BUILD_TIMEOUT', '站场「' + st.name + '」三维模型在 ' + Math.round(SKEL_WATCHDOG_BUILD_MS / 1000) + ' 秒内未完成构建');
+        }
+      }, SKEL_WATCHDOG_BUILD_MS);
     }
     var id = st.id;
     // 先让加载层画出一帧再发构建消息；rAF 在窗口被遮挡/最小化时可能不触发，加定时器兜底，消息只发一次
@@ -1898,6 +1995,13 @@
   }
   function onViewerEvent(d) {
     if (!d) return;
+    // 查看器主动上报失败（WebGL 初始化失败 / 上下文丢失等）：转为显式失败态
+    if (d.type === 'pf-viewer-error') {
+      setViewerError(d.code || 'VIEWER_ERROR', d.message || '三维查看器发生错误', d.recoverable);
+      if (!d.recoverable) { finishSkelProgress(); hideStageSkel(); }
+      return;
+    }
+    if (d.type === 'pf-viewer-restored') { clearViewerError(); return; }
     // 查看器后台预热完成某站场：记录缓存，之后切到该站无需加载层；失败/淘汰回执同步清除缓存标记
     if (d.type === 'pf-station-cached') {
       if (d.id) {
@@ -1927,6 +2031,7 @@
     if (d.type === 'pf-viewer-switched') {
       sceneReadyId = d.id;
       if (lastSceneId !== d.id) return;   // 过期回执（期间已切到别的站）
+      clearViewerError();
       document.body.dataset.scene = d.id;
       clearTimeout(skelTimer);
       // 相机推进由查看器统一控制（初始概览 → 全息实体化完成 → 平滑推进到站点配置视角），
@@ -1944,6 +2049,7 @@
     }
     if (d.type !== 'pf-viewer-ready' || viewerReady) return;
     viewerReady = true;
+    if (viewerError && viewerError.code === 'VIEWER_TIMEOUT') clearViewerError();
     notifyViewerReady();
     // 桌面端深色界面：三维视图统一切到暗色主题，并隐藏与停靠面板重复的查看器 HUD（保留视角工具条）
     viewerPost({ type: 'pf-viewer-theme', mode: 'deepday' });
@@ -2102,8 +2208,12 @@
 
   function openDetail(st) {
     var wasOpen = detailOpen;
+    detailSeq++;
+    cancelDetailTimers();
+    if (enterTimer) { clearTimeout(enterTimer); enterTimer = null; }
     currentStation = st;
     detailOpen = true;
+    stopLoop();   // 地图被详情页覆盖：停主渲染循环节能，返回总览时 restartLoop
     activeId = st.id;
     renderList();
     viewerPost({ type: 'pf-viewer-resume', id: st.id });
@@ -2140,23 +2250,51 @@
     document.body.classList.add('detail-open');
     // 面板位置/宽度就绪后把安全区告诉查看器（scale 过渡结束后再补一次，避免取到缩放中的尺寸）
     postViewerInsets();
-    setTimeout(postViewerInsets, 420);
+    laterDetail(postViewerInsets, 420);
     try { document.dispatchEvent(new CustomEvent('dt:select', { detail: { id: st.id } })); } catch (err) {}
     // 详情 scale 动画结束后做一次重排，强制 guest 视口跟上最终容器尺寸，
     // 再通知查看器按新视口重算画布（否则三维只占顶部一条、下方留黑）。
-    if (isWebview) setTimeout(function () {
+    if (isWebview) laterDetail(function () {
       reflowViewer();
       viewerPost({ type: 'pf-viewer-resize' });
-      setTimeout(function () { viewerPost({ type: 'pf-viewer-resize' }); }, 300);
+      laterDetail(function () { viewerPost({ type: 'pf-viewer-resize' }); }, 300);
     }, 700);
   }
 
   function closeDetail() {
+    // 两种可取消状态：详情已打开；或刚点击进站、尚在俯冲/等待打开详情（尚未 openDetail）
+    var entering = !detailOpen && (!!enterTimer || mapView.classList.contains('diving'));
+    if (!detailOpen && !entering) {
+      if (enterTimer) { clearTimeout(enterTimer); enterTimer = null; }
+      if (sceneTimer) { clearTimeout(sceneTimer); sceneTimer = 0; }
+      return;
+    }
+    detailSeq++;
+    cancelDetailTimers();
     if (enterTimer) { clearTimeout(enterTimer); enterTimer = null; }
     if (sceneTimer) { clearTimeout(sceneTimer); sceneTimer = 0; }
-    if (!detailOpen) return;
+    if (warpTimer) { clearTimeout(warpTimer); warpTimer = 0; var wEl = $('#warp'); if (wEl) wEl.classList.remove('on'); }
+    clearTimeout(skelTimer); skelTimer = 0;
+    hideStageSkel();
+    if (!detailOpen) {
+      // 俯冲中途取消（按 Esc / 切站）：终止俯冲动画与过渡态，平滑回到总览，不留悬挂标记
+      if (anim) { cancelAnimationFrame(anim); anim = null; }
+      diveTarget = null; diveZi = 0;
+      activeId = null;
+      viewerPost({ type: 'pf-viewer-pause' });
+      startLoop();
+      mapView.classList.remove('diving');
+      var ovc = overviewView();
+      ZMIN = Math.max(7.2, Math.min(8.2, ovc.zoom - 0.8));
+      var zc = Math.max(ZMIN, ovc.zoom);
+      overviewApplied = { lon: ovc.lon, lat: ovc.lat, zoom: zc };
+      animateTo(ovc.lon, ovc.lat, zc, 700);
+      renderList();
+      return;
+    }
     stopLive();
     detailOpen = false;
+    startLoop();   // 恢复地图主循环（详情态曾被暂停）
     // 若俯冲动画尚未结束（详情刚打开就返回），先终止俯冲并清空目标，
     // 否则俯冲的 rAF 会在返回总览动画期间继续改写 view
     if (anim) { cancelAnimationFrame(anim); anim = null; }
@@ -2182,11 +2320,11 @@
     var zOv = Math.max(ZMIN, ov.zoom);
     overviewApplied = { lon: ov.lon, lat: ov.lat, zoom: zOv };
     // 详情页淡出后露出仍在站点尺度的地图，再连续拉回总览
-    setTimeout(function () {
+    laterDetail(function () {
       mapView.classList.remove('diving');
       animateTo(ov.lon, ov.lat, zOv, 900);
     }, 260);
-    setTimeout(function () { activeId = null; lastFrameDraw = 0; }, 1200);
+    laterDetail(function () { activeId = null; lastFrameDraw = 0; }, 1200);
   }
 
   // 详情页内切换上/下一站（循环）
@@ -2216,10 +2354,18 @@
 
   /* ======================= 交付版交互 ======================= */
   function fillAbout() {
+    var meta = GAS_DATA.meta || {};
     $('#abStations').textContent = STATIONS.length + ' 座';
     $('#abLinks').textContent = LINKS.length + ' 段';
-    $('#abNote').textContent = '版本 ' + GAS_DATA.meta.version + '，更新于 ' + GAS_DATA.meta.updated + '。';
-    $('#dataVersion').textContent = 'v' + GAS_DATA.meta.version;
+    var note = '版本 ' + (meta.version || '—') + '，更新于 ' + (meta.updated || '—') + '。';
+    if (meta.dataMode === 'DEMO') note += '当前为' + (meta.dataLabel || '演示数据') + '：' + (meta.source || '非实时生产数据') + '。';
+    $('#abNote').textContent = note;
+    $('#dataVersion').textContent = meta.version ? 'v' + meta.version : '—';
+    var dl = document.querySelector('[data-demo-label]');
+    if (dl) {
+      dl.hidden = meta.dataMode !== 'DEMO';
+      dl.title = meta.dataMode === 'DEMO' ? (meta.source || '当前为演示数据，非实时生产数据') : '';
+    }
   }
   var aboutModal = $('#aboutModal');
   function openAbout() { fillAbout(); aboutModal.classList.add('open'); }
@@ -2322,14 +2468,32 @@
   setInterval(tickClock, 1000);
 
   var lastFrameDraw = 0;
+  var rafId = 0, looping = false;
+  function canRunLoop() { return !document.hidden && !detailOpen && !bootHold; }
+  // 启动地图主循环（幂等）；暂停后重新启动会清零帧率采样基线，避免把暂停时长算成掉帧
+  function startLoop() {
+    if (looping) return;
+    looping = true;
+    perf.last = 0;
+    rafId = requestAnimationFrame(frame);
+  }
+  // 停止主循环：详情页覆盖、窗口隐藏、启动预热期间彻底停 rAF（而不是空转后 return）
+  function stopLoop() {
+    if (!looping) return;
+    looping = false;
+    if (rafId) cancelAnimationFrame(rafId);
+    rafId = 0;
+    perf.last = 0;
+  }
   function frame(now) {
-    requestAnimationFrame(frame);
+    if (!looping) return;
+    rafId = requestAnimationFrame(frame);
     if (perf.last) {
       var pdt = now - perf.last;
       if (pdt > 0 && pdt < 500) perf.fps = perf.fps ? perf.fps * 0.9 + (1000 / pdt) * 0.1 : 1000 / pdt;
     }
     perf.last = now;
-    if (document.hidden || detailOpen || bootHold) return;
+    if (!canRunLoop()) { stopLoop(); return; }
     // 交互期间满帧；静止态保留 30fps 上限以节省电量（仍有流向动画）
     var moving = stepMotion(now);
     if (!drag.on && !anim && !hoverId && !moving && now - lastFrameDraw < 33) return;
@@ -2341,6 +2505,10 @@
     prefetchTick(now);
     renderPerfHud(now);
   }
+  document.addEventListener('visibilitychange', function () {
+    if (document.hidden) stopLoop();
+    else if (canRunLoop()) startLoop();
+  });
 
   /* ======================= 启动预加载 ======================= */
   // 开场总览动画：从略微拉远的位置平滑推近到全览，加载界面淡出后调用
@@ -2410,15 +2578,21 @@
     });
   }
 
-  // 预加载三维引擎（加载完成后查看器自行暂停渲染），返回是否就绪
+  // 预加载三维引擎（加载完成后查看器自行暂停渲染），返回是否就绪。
+  // 超时不阻塞首屏继续展示，但记录显式失败态，详情页会显示原因与重试入口。
   function bootViewerAsync(timeoutMs) {
     return new Promise(function (resolve) {
       bootViewer();
       if (viewerReady) return resolve(true);
       var done = false;
+      var ms = timeoutMs || 9000;
       function finish(ok) { if (done) return; done = true; resolve(!!ok); }
       viewerWaiters.push(function () { finish(true); });
-      setTimeout(function () { finish(viewerReady); }, timeoutMs || 9000);
+      setTimeout(function () {
+        if (viewerReady) { finish(true); return; }
+        setViewerError('VIEWER_TIMEOUT', '三维引擎在 ' + Math.round(ms / 1000) + ' 秒内未就绪；首屏已正常展示，进入站场后可点击「重试」');
+        finish(false);
+      }, ms);
     });
   }
 
@@ -2429,6 +2603,7 @@
       baseDirty = true;
       renderBase();
       bootHold = false;
+      startLoop();
       requestAnimationFrame(function () {
         var t0 = performance.now();
         draw(t0);
@@ -2460,7 +2635,7 @@
     view.lon = ov.lon; view.lat = ov.lat; view.zoom = Math.max(ZMIN, ov.zoom - 0.35);
     var defer = !!window.__DT_BOOT_DEFER;
     if (defer) bootHold = true;   // 由加载界面控制器接管：预热完成后再放行渲染与开场动画
-    requestAnimationFrame(frame);
+    startLoop();
     if (!defer) {
       startIntro();
       // 空闲时预载三维引擎（加载完自动暂停渲染），首次进入详情无需等待
@@ -2502,6 +2677,9 @@
           fit: { lon: ov.lon, lat: ov.lat, zoom: ov.zoom } };
       },
       viewerReady: function () { return viewerReady; },
+      viewerError: function () { return viewerError ? { code: viewerError.code, message: viewerError.message, recoverable: viewerError.recoverable, at: viewerError.at } : null; },
+      retryViewer: retryViewer,
+      loopRunning: function () { return looping; },
       bootDone: function () { return !bootHold; }
     };
   }
