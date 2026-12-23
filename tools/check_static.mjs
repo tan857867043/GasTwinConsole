@@ -7,11 +7,12 @@ import { fileURLToPath } from 'url';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const JS_FILES = [
-  'js/app.js', 'js/shell.js', 'js/comm.js', 'js/link.js',
+  'js/app.js', 'js/shell.js', 'js/comm.js', 'js/link.js', 'js/state/map-nav.js',
   'desktop/main.js', 'desktop/device-link.js', 'desktop/preload.js', 'desktop/viewer-preload.js',
   'station-data.js', 'basemap-data.js', 'admin-data.js', 'viewer/pf-app.js',
   'viewer/parts/geo-basic.js', 'viewer/parts/geo-path.js',
-  'viewer/parts/geo-vessel.js', 'viewer/parts/geo-ladder.js'
+  'viewer/parts/geo-vessel.js', 'viewer/parts/geo-ladder.js',
+  'viewer/state/station-machine.js'
 ];
 const REQUIRED = ['index.html', '管道程序化建模工具.html', 'package.json', 'css/app.css', 'css/viewer.css', 'tiles'];
 const fails = [];
@@ -29,6 +30,8 @@ const VIEWER_PARTS = [
   'viewer/parts/geo-basic.js', 'viewer/parts/geo-path.js',
   'viewer/parts/geo-vessel.js', 'viewer/parts/geo-ladder.js'
 ];
+// P0.1 状态机模块：必须恰好引用一次且早于 pf-app.js（pf-app 在 IIFE 顶部读取 window.PF_STATE.StationMachine）
+const VIEWER_STATE = ['viewer/state/station-machine.js'];
 function checkViewerScriptOrder() {
   const out = [];
   let html = '';
@@ -44,7 +47,7 @@ function checkViewerScriptOrder() {
   }
   const pos = name => order.indexOf(name);
   const cnt = name => order.filter(x => x === name).length;
-  for (const p of [...VIEWER_PARTS, VIEWER_APP]) {
+  for (const p of [...VIEWER_STATE, ...VIEWER_PARTS, VIEWER_APP]) {
     const n = cnt(p);
     if (n === 0) out.push(`${VIEWER_HTML} 未引用 ${p}`);
     else if (n > 1) out.push(`${VIEWER_HTML} 重复引用 ${p}（${n} 次）`);
@@ -55,6 +58,9 @@ function checkViewerScriptOrder() {
   else if (nThree > 1) out.push(`${VIEWER_HTML} 重复引用 ${VIEWER_THREE}（${nThree} 次）`);
   else if (VIEWER_PARTS.some(p => pos(VIEWER_THREE) > pos(p))) {
     out.push(`${VIEWER_THREE} 必须在 viewer/parts/* 之前加载（parts 依赖全局 THREE）`);
+  }
+  for (const p of VIEWER_STATE) {
+    if (pos(p) > pos(VIEWER_APP)) out.push(`${p} 必须在 ${VIEWER_APP} 之前加载（位置 ${pos(p)} > ${pos(VIEWER_APP)}）`);
   }
   for (const p of VIEWER_PARTS) {
     if (pos(p) > pos(VIEWER_APP)) out.push(`${p} 必须在 ${VIEWER_APP} 之前加载（位置 ${pos(p)} > ${pos(VIEWER_APP)}）`);

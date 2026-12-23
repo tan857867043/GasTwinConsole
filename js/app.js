@@ -6,6 +6,20 @@
   var LINKS = GAS_DATA.links;
   var DETAILS = {};
   STATIONS.forEach(function (s) { DETAILS[s.id] = s; });
+
+  /* ---------------- 宿主导航状态机（P0.1，js/state/map-nav.js） ----------------
+     「地图总览 ↔ 站场详情」的 phase 与 epoch 由纯状态机唯一拥有：epoch 即 detailSeq，
+     过期定时器/回执凭 epoch 失效；副作用（俯冲/打开详情/返回/清场）仍由入口函数按迁移结果执行。 */
+  var NAV_NS = (typeof window !== 'undefined' && window.DT_STATE) || null;
+  var MapNav = NAV_NS ? NAV_NS.MapNav : null;
+  var navMachine = MapNav ? MapNav.create() : null;
+  function navState() { return navMachine ? navMachine.getState() : null; }
+  function navSend(ev) {
+    if (!navMachine) return null;
+    var res = navMachine.dispatch(ev);
+    if (res && res.state && res.state.epoch !== detailSeq) detailSeq = res.state.epoch;
+    return res;
+  }
   var MONO_FONT = '9px "JetBrains Mono", "Cascadia Mono", Consolas, monospace';
   var LABEL_FONT = '600 15px "Microsoft YaHei", "PingFang SC", "Segoe UI", sans-serif';
   var ST_COLOR = { normal: '#37c08a', alarm: '#e5615c' };
@@ -1609,7 +1623,9 @@
 
   function enterStation(s) {
     if (detailOpen) return;
-    detailSeq++;
+    // 导航状态迁移：overview/returning/diving → diving（epoch 递增，旧 enterTimer 失效）
+    var navSel = navSend({ type: 'SELECT', id: s.id });
+    if (!navSel) detailSeq++;
     var seq = detailSeq;
     activeId = s.id;
     var p = stationScreen.get(s.id);
@@ -1763,12 +1779,14 @@
   function setViewerError(code, message, recoverable) {
     viewerError = { code: code || 'VIEWER_ERROR', message: message || '三维查看器发生错误', at: Date.now(), recoverable: !!recoverable };
     renderViewerError();
+    navSend({ type: 'FAIL', code: viewerError.code, message: viewerError.message });
     try { console.warn('[viewer-error] ' + viewerError.code + ': ' + viewerError.message); } catch (err) {}
   }
   function clearViewerError() {
     if (!viewerError) return;
     viewerError = null;
     renderViewerError();
+    navSend({ type: 'CLEAR_ERROR' });
   }
   // 重试：重置查看器宿主与状态，重新加载三维页；若详情页仍打开则自动切回当前站
   function retryViewer() {
@@ -2042,6 +2060,7 @@
       finishSkelProgress();
       clearTimeout(skelTimer);
       hideStageSkel();
+      if (d.id) navSend({ type: 'HOLO_DONE', id: d.id });
       return;
     }
     if (d.type === 'pf-key') {
@@ -2057,6 +2076,7 @@
       sceneReadyId = d.id;
       if (lastSceneId !== d.id) return;   // 过期回执（期间已切到别的站）
       clearViewerError();
+      navSend({ type: 'SCENE_READY', id: d.id });
       document.body.dataset.scene = d.id;
       clearTimeout(skelTimer);
       // 相机推进由查看器统一控制（初始概览 → 全息实体化完成 → 平滑推进到站点配置视角），
@@ -2233,7 +2253,17 @@
 
   function openDetail(st) {
     var wasOpen = detailOpen;
-    detailSeq++;
+    // 导航状态迁移：俯冲到达（diving → detail-loading/ready）或详情内直选上下站（detail-* → detail-*）；
+    // 场景是否已就绪决定直接进入 detail-ready（命中缓存/已构建）还是 detail-loading（等待 skeleton/HUD 回执）
+    if (navMachine) {
+      var navN = navState();
+      var sceneReady = !!(viewerReady && ((sceneReadyId === st.id && lastSceneId === st.id) || viewerCached[st.id]));
+      if (navN && navN.phase === 'diving' && navN.stationId === st.id) {
+        navSend({ type: 'OPEN', id: st.id, ready: sceneReady });
+      } else {
+        navSend({ type: 'SELECT', id: st.id, direct: true, ready: sceneReady, cached: !!viewerCached[st.id] });
+      }
+    } else detailSeq++;
     cancelDetailTimers();
     if (enterTimer) { clearTimeout(enterTimer); enterTimer = null; }
     currentStation = st;
@@ -2294,7 +2324,9 @@
       if (sceneTimer) { clearTimeout(sceneTimer); sceneTimer = 0; }
       return;
     }
-    detailSeq++;
+    // 导航状态迁移：diving（取消俯冲）/ detail-*（关闭详情）→ returning；epoch 递增使过期回调失效
+    var navClose = navSend({ type: 'CLOSE' });
+    if (!navClose) detailSeq++;
     cancelDetailTimers();
     if (enterTimer) { clearTimeout(enterTimer); enterTimer = null; }
     if (sceneTimer) { clearTimeout(sceneTimer); sceneTimer = 0; }
@@ -2315,6 +2347,8 @@
       overviewApplied = { lon: ovc.lon, lat: ovc.lat, zoom: zc };
       animateTo(ovc.lon, ovc.lat, zc, 700);
       renderList();
+      // 返回动画结束：导航状态机 returning → overview（若期间又进站，epoch 已变，此回调自动作废）
+      laterDetail(function () { navSend({ type: 'RETURN_DONE' }); }, 760);
       return;
     }
     stopLive();
@@ -2350,6 +2384,8 @@
       animateTo(ov.lon, ov.lat, zOv, 900);
     }, 260);
     laterDetail(function () { activeId = null; lastFrameDraw = 0; }, 1200);
+    // 详情淡出 + 拉回总览完成后：导航状态机 returning → overview
+    laterDetail(function () { navSend({ type: 'RETURN_DONE' }); }, 1220);
   }
 
   // 详情页内切换上/下一站（循环）
@@ -2800,6 +2836,7 @@
       setFilter: setFilter,
       toggleSide: toggleSide,
       isDetailOpen: function () { return detailOpen; },
+      navState: navState,
       currentStation: function () { return currentStation ? currentStation.id : null; },
       perf: perfSnapshot,
       togglePerfHud: togglePerfHud,

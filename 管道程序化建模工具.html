@@ -594,7 +594,9 @@
 <script src="viewer/parts/geo-path.js?v=20261222o"></script>
 <script src="viewer/parts/geo-vessel.js?v=20261222o"></script>
 <script src="viewer/parts/geo-ladder.js?v=20261222o"></script>
-<script src="viewer/pf-app.js?v=20261222o"></script>
+<!-- P0.1 切站状态机（纯 JS，零依赖）：必须早于 pf-app.js 加载，挂载 window.PF_STATE.StationMachine -->
+<script src="viewer/state/station-machine.js?v=20261223d"></script>
+<script src="viewer/pf-app.js?v=20261223d"></script>
 
 <script src="viewer/ui-v1.js?v=20261222o"></script>
 

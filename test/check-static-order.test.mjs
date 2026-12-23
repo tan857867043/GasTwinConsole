@@ -24,6 +24,7 @@ const GOOD_SCRIPTS = [
   '<script src="viewer/parts/geo-path.js?v=20261222o"></script>',
   '<script src="viewer/parts/geo-vessel.js?v=20261222o"></script>',
   '<script src="viewer/parts/geo-ladder.js?v=20261222o"></script>',
+  '<script src="viewer/state/station-machine.js?v=20261223d"></script>',
   '<script src="viewer/pf-app.js?v=20261222o"></script>'
 ];
 
@@ -144,10 +145,22 @@ test('viewer/three.min.js 缺失：门禁失败并报「未引用」', () => {
 test('viewer/three.min.js 排在 parts 之后：门禁失败（parts 依赖全局 THREE）', () => {
   const lateThree = GOOD_SCRIPTS.slice();
   const three = lateThree.splice(0, 1)[0];              // 取出 three.min.js
-  lateThree.splice(4, 0, three);                        // 插到 geo-ladder 之后、pf-app.js 之前
+  lateThree.splice(4, 0, three);                        // 插到 geo-ladder 之后、station-machine/pf-app 之前
   withFixture(lateThree, ({ run }) => {
     const r = run();
     assert.equal(r.ok, false);
     assert.match(r.out, /viewer\/three\.min\.js 必须在 viewer\/parts\/\* 之前加载/);
+  });
+});
+
+test('station-machine 排到 pf-app.js 之后：门禁失败并指出加载顺序', () => {
+  const scripts = GOOD_SCRIPTS.slice();
+  const i = scripts.findIndex(s => s.includes('station-machine'));
+  const sm = scripts.splice(i, 1)[0];
+  scripts.push(sm);   // 挪到末尾（pf-app.js 之后）
+  withFixture(scripts, ({ run }) => {
+    const r = run();
+    assert.equal(r.ok, false);
+    assert.match(r.out, /viewer\/state\/station-machine\.js 必须在 viewer\/pf-app\.js 之前加载/);
   });
 });
