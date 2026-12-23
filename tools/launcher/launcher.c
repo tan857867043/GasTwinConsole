@@ -1,6 +1,10 @@
 /* 展示端启动器：GasTwinConsole.exe
  * 职责：定位同目录 Engine\GasTwinConsole.exe 并启动；注入 PORTABLE_EXECUTABLE_DIR 让运行时找到同目录 Content\ 资源包。
- * 编译：zig cc -target x86_64-windows-gnu -O2 -Wl,--subsystem,windows -o GasTwinConsole.exe launcher.c
+ * 编译（在 tools/launcher 下）：
+ *   zig rc -c 65001 -fo launcher.res launcher.rc
+ *   zig cc -target x86_64-windows-gnu -O2 -Wl,--subsystem,windows -o GasTwinConsole.exe launcher.c launcher.res
+ *   rm launcher.res
+ * 图标/版本资源见 launcher.rc，FileVersion/ProductVersion 须与 package.json version 对齐。
  */
 #include <windows.h>
 #include <wchar.h>

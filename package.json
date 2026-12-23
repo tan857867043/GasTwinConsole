@@ -6,7 +6,6 @@
   "license": "UNLICENSED",
   "description": "川渝输气管网数字孪生监控台",
   "main": "desktop/main.js",
-  "private": true,
   "author": "GasTwin",
   "scripts": {
     "start": "electron .",
@@ -25,7 +24,8 @@
     "release": "node tools/build_release.mjs",
     "build:release": "node tools/build_release.mjs",
     "verify:state": "node tools/verify_state.mjs",
-    "verify:perf": "node tools/verify_perf.mjs"
+    "verify:perf": "node tools/verify_perf.mjs",
+    "licenses": "node tools/gen_licenses.mjs"
   },
   "devDependencies": {
     "@gltf-transform/cli": "^4.5.1",

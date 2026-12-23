@@ -87,6 +87,14 @@ for (const f of ['LICENSE.electron.txt', 'LICENSES.chromium.html']) {
     fs.renameSync(src, path.join(licDir, f));
   }
 }
+// 第三方组件声明：随包附带生成结果（根 THIRD_PARTY_NOTICES.txt ← tools/gen_licenses.mjs）
+const noticesSrc = path.join(root, 'THIRD_PARTY_NOTICES.txt');
+if (!fs.existsSync(noticesSrc)) {
+  console.error('[make-release] 缺少 THIRD_PARTY_NOTICES.txt，请先运行 node tools/gen_licenses.mjs');
+  process.exit(1);
+}
+fs.mkdirSync(licDir, { recursive: true });
+fs.copyFileSync(noticesSrc, path.join(licDir, 'THIRD_PARTY_NOTICES.txt'));
 
 // 外层启动器
 fs.copyFileSync(launcher, path.join(outDir, 'GasTwinConsole.exe'));

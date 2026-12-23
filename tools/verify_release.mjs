@@ -58,6 +58,9 @@ console.log('[verify:release] 校验交付目录：' + dir);
 const engineDir = path.join(dir, 'Engine');
 if (fs.existsSync(engineDir) && fs.statSync(engineDir).isDirectory()) pass('Engine/ 存在');
 else fail('Engine/ 缺失');
+const licNotice = path.join(engineDir, 'licenses', 'THIRD_PARTY_NOTICES.txt');
+if (fs.existsSync(licNotice)) pass('Engine/licenses/THIRD_PARTY_NOTICES.txt 存在');
+else fail('Engine/licenses/THIRD_PARTY_NOTICES.txt 缺失（开源组件声明未随包）');
 
 /* 2. Engine/VERSION.txt 与源码一致性 */
 const versionFile = path.join(engineDir, 'VERSION.txt');
