@@ -27,12 +27,13 @@
 - 新增门禁脚本必须：零第三方依赖、临时数据用 `os.tmpdir()`/临时 userData、运行结束清理、失败给出中文原因、产物写 `artifacts/`。
 - Electron 环境坑：宿主可能注入 `ELECTRON_RUN_AS_NODE=1`，统一用 harness 的 `cleanEnv()`；同一时间只运行一个 Electron 自检实例（单实例锁）。
 
-## `tools/dev/`（开发探针与一次性验证，共 123 个）
+## `tools/dev/`（开发探针与一次性验证，共 124 个）
 
 历史迭代中针对具体问题写的 CDP 探针/截图/对比脚本（`probe_*`、`check_*`、`verify_*`、`shoot_*`、`render_*`、`diag_jank.mjs`、`perf_display.mjs`、`test_dive_math.mjs` 等）。
 
 - `probe_station_load.mjs`（外部模型加载稳定性）：用真实 Electron（走 `gt-res://` Content 资源包）+ CDP 驱动 `__dtApp.gotoStation/closeDetail`，记录每站进站的 detail/scene/loaded/holo 耗时、模型来源（`saved`/`published`/`demo`）、缓存命中、`__pfLoadTiming`（`saved`/`fbx`/`warm`/`decodes`）与资源缺失标记；支持 `--stations=pj,zx,wz --rounds=1 --out=artifacts/...`。
 - `probe_holo_preview.mjs`（点云预览/全息残留）：真实 Electron + CDP，逐站冷/热进站采样 `skelHidden`、`__pfHolo` 阶段、`pfPreviewState`（active/opacity/target）与暂停/运行态，并在骨架屏收起后各时间点截图；用于回归「命中缓存切站时点云预览必须随短版全息淡出」；`--stations=pj,zx,wz`。
+- `probe_camera_seq.mjs`（切站相机时序）：真实 Electron + CDP 逐站采样 `PF.getViewState()`（overview/finalView/cam/userMoved/autoAdvance/holo 阶段）；`--leak=1` 复现「上一站用户旋转后点击后台预构建中的下一站」并断言加载期机位立刻属于目标站、不继承上一站 `userMoved`。
 
 - `ab_parts_equiv.mjs`（V-05 第一批）：`viewer/parts/geo-*.js` 与搬迁前 `pf-app.js` 原实现的**旧/新等价性 A/B 探针**（Node + `viewer/three.min.js` 核心，不开浏览器；42 个函数/常量、35 项用例，比对返回值/几何/矩阵指纹）。需要搬迁前的旧源：`--old=<path>` > `E:/PY/_v05_backup/pf-app.js.bak` > `git show <--rev>:viewer/pf-app.js`（本批提交后必须用 `--old/--rev` 指向搬迁前版本）。**开发探针，非门禁**；只覆盖非 canvas 函数（`textSprite`/`vesselLabel`/`vesselHLabel`/`mkCapRedPlate`/`mkCapPlateTex` 需 DOM，不在其内）。
 - **不是门禁**，不参与 `npm run verify`；路径/端口/页面结构可能已随迭代失效。

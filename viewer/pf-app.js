@@ -16347,6 +16347,26 @@
       window.__pfPendingStation = id;   // 目标站排队/构建中：上层重复的 resume(id) 不会把它当成"切到了别的站"而清掉正在显示的点云
       // 用户已经点了别的站：上一站残留的自动旋转 / 俯冲 / 缓动立刻停掉，别让它们把新站镜头拽走
       try { cancelCamAnim(); } catch (eCs) {}
+      // 切到不同站场时按站重置镜头生命周期：上一站「用户手动调过镜头」的标记不能带到新站，
+      // 否则目标站点云预览与真实场景都会沿用上一站机位、且不再自动推进到本站配置视角
+      // （首站没有上一站状态所以正常，后续站点中「后台预构建中」的目标时必现）。
+      var newStation = (id !== pfView.stationId && id !== window.__pfCurrentStation);
+      if (newStation) {
+        pfPreview.userMoved = false;
+        pfView.userMoved = false;
+        pfView.autoAdvance = true;
+      }
+      // 目标站的预览包围盒已就绪时，立刻把镜头放到本站初始概览机位：
+      // 避免点云/模型加载期间画面仍停在上一站角度与距离（并让窗口 resize 重算也基于本站包围盒）
+      var rec0 = window.PF_STATIONS && window.PF_STATIONS[id];
+      if (newStation && rec0 && rec0.preview && rec0.preview.bb) {
+        var vp0 = stationViewParams(id, cfg, rec0.ui, null);
+        cam.minRadius = vp0.minRadius;
+        cam.maxRadius = Math.max(vp0.maxRadius, Math.ceil(Math.max(vp0.overview.radius, vp0.radius) * 1.15));
+        cam.minPhi = vp0.minPhi; cam.maxPhi = vp0.maxPhi;
+        pfSetOverviewState(id, vp0, vp0.previewBB, null);
+        try { setCam(vp0.overview); } catch (eCam0) {}
+      }
       // 目标站正在后台构建：提升为最高优先级并复用同一构建 Promise（不递增 preloadGen、不重复解析/建组），
       // 同时立刻展示点云预览；若目标站此前预加载失败，则清除负缓存按需重试一次。
       var act = preloadActive;
