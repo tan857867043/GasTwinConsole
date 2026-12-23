@@ -57,7 +57,8 @@
     PRELOAD_STEP_DELAY: 900,     // 两台站之间的预构建间隔
     PRELOAD_WAIT_MAX: 2500,      // 预热排队等待外部贴图解码的最长时间
     SWITCH_WAIT_MAX: 1800,       // 切站时等待贴图/几何到位的最长时间
-    PREVIEW_DELAY: 400           // 点云预览阈值（ms）：等待超过该时长才展示点云，快速命中不闪预览（I-2）
+    PREVIEW_DELAY: 400,          // 点云预览阈值（ms）：等待超过该时长才展示点云，快速命中不闪预览（I-2）
+    HOT_WARM_BUDGET: 520         // 热切命中缓存但未预热时的限时预热预算（ms）：到点即中止剩余预热并展示（I-4）
   };
 
   /* ---------------- 渲染 ---------------- */
@@ -16176,7 +16177,7 @@
       return false;
     }
     // 分片预热①：逐张贴图预上传到 GPU（每张之间让出事件循环），把 2048² 贴图上传的几十毫秒抖动分散开
-    function warmTexChunked(w, m, abortW) {
+    function warmTexChunked(w, m, abortW, deadline) {
       var texs = [];
       [w, m].forEach(function (root) {
         if (!root) return;
@@ -16194,6 +16195,7 @@
       var i = 0;
       function step() {
         if (abortW()) return Promise.resolve(false);
+        if (deadline && performance.now() > deadline) return Promise.resolve(false);
         if (i >= texs.length) return Promise.resolve(true);
         try { renderer.initTexture(texs[i]); } catch (e) {}
         i++;
@@ -16203,7 +16205,7 @@
     }
     // 分片预热②：按材质分组分批渲染到 32×32 预热 RT（真实渲染路径），每批只显示 2 组材质，
     // 把裁剪面变体 / 阴影深度变体的着色器编译分散成每批 ~150ms；批间让出事件循环，用户点击立即中止。
-    function warmRenderChunked(w, m, abortW) {
+    function warmRenderChunked(w, m, abortW, deadline) {
       if (!w && !m) return Promise.resolve(false);
       renderer.localClippingEnabled = true;
       var plane = pfHolo.clipPlane || (pfHolo.clipPlane = new T.Plane(new T.Vector3(0, -1, 0), 1e6));
@@ -16259,6 +16261,7 @@
       }
       function step() {
         if (abortW()) { restore(); return Promise.resolve(false); }
+        if (deadline && performance.now() > deadline) { restore(); return Promise.resolve(false); }
         if (gi >= groups.length) { restore(); return Promise.resolve(true); }
         var end = Math.min(groups.length, gi + 1);   // 每批 1 组材质：单次阻塞控制在 ~100ms 内
         meshes.forEach(function (o) { o.visible = false; });
@@ -16545,26 +16548,38 @@
               // 空场景未启动全息：直接进入 ready（advanceFinal 动作按缩短版时长推进相机）
               smSend({ type: 'HOLO_DONE', id: id, epoch: seq });
             }
-            schedulePreload(1600);
+            schedulePreload(2600);
           });
         };
         // 极少见：预热被打断导致几何已入缓存但着色器/贴图还没预热——先分片补齐（不阻塞渲染帧，加载层仍在），
         // 完成后再切场景播全息，避免切站瞬间同步编译卡 0.4s
         if (!cached.warm) {
+          // 限时预热（P0.5 / I-4）：热切不再等完整预热跑完（原本 4~5s 的主因），
+          // 预算 HOT_WARM_BUDGET 到点立即中止剩余预热并展示场景；未编译的着色器在首帧补齐一次。
           var abS = function () { return seq !== stationSeq; };
-          return warmTexChunked(cached.w, cached.m, abS).then(function (okT) {
-            if (!okT || seq !== stationSeq) return;
-            return warmRenderChunked(cached.w, cached.m, abS);
+          var fastStop = false;
+          var abF = function () { return fastStop || seq !== stationSeq; };
+          var warmEnd = performance.now() + PF_TIMING.HOT_WARM_BUDGET;
+          var warmChain = warmTexChunked(cached.w, cached.m, abF, warmEnd).then(function (okT) {
+            if (!okT || abF()) return false;
+            return warmRenderChunked(cached.w, cached.m, abF, warmEnd);
           }).then(function (okR) {
-            if (okR === false || seq !== stationSeq) return;
-            return new Promise(function (res) { setTimeout(res, 0); }).then(function () {
-              if (seq !== stationSeq) return;
-              try { pfWarmRender(cached.w, cached.m); } catch (eR1) {}
+            if (okR === false || abF()) return false;
+            try { pfWarmRender(cached.w, cached.m); } catch (eR1) {}
+            return true;
+          });
+          var warmGuard = setTimeout(function () { fastStop = true; }, PF_TIMING.HOT_WARM_BUDGET + 60);
+          return warmChain.then(function (okWarm) {
+            clearTimeout(warmGuard);
+            if (seq !== stationSeq) return;
+            if (okWarm) {
               cached.warm = true; cached.state = 'ready'; preloadState[id] = 'ready';
               touchStationLRU(id);
               publishCached(id);
-              showCached();
-            });
+            } else {
+              cached.state = 'built'; preloadState[id] = 'built';
+            }
+            showCached();
           });
         }
         showCached();
@@ -16666,7 +16681,7 @@
                       smSend({ type: 'HOLO_DONE', id: id, epoch: seq });
                     }
                     publishCached(id);
-                    schedulePreload(1600);
+                    schedulePreload(2600);
                   }
                   res();
                 });
