@@ -20,6 +20,7 @@ const STATION_ALL = ['dk', 'nb', 'pj', 'zx', 'wz', 'wzp'];
 const STATIONS = (arg('stations', '') || '').split(',').map(s => s.trim()).filter(Boolean);
 if (!STATIONS.length) STATIONS.push(...STATION_ALL);
 const SKIP_PRELOAD_WAIT = process.argv.includes('--skip-preload-wait');
+const VISIT_TIMEOUT = +arg('visit-timeout', 32000);
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const now = () => Date.now();
 
@@ -85,7 +86,7 @@ try {
     try { return JSON.parse(r); } catch (e) { return { err: String(r) }; }
   };
   const wvState = async () => {
-    return await wvEval("JSON.stringify({cur:window.__pfCurrentStation||null,pend:window.__pfPendingStation||'',timing:window.__pfLoadTiming||null,src:window.__viewerSource||'',usingSaved:window.__viewerUsingSaved||'',cached:!!(window.__pfCache&&window.__pfCache[window.__pfCurrentStation]),preloadDone:!!window.__pfPreloadDone,inc:(window.__pfIncompleteAssets&&Object.keys(window.__pfIncompleteAssets))||[],glb:window.__pfProfGlb||null,holo:(typeof window.__pfQualityInfo==='function'?window.__pfQualityInfo().holo:null),quality:(typeof window.__pfQualityInfo==='function'?(window.__pfQualityInfo().level):null),cache:(window.PF&&PF.cacheStats?PF.cacheStats():null)})");
+    return await wvEval("JSON.stringify({cur:window.__pfCurrentStation||null,pend:window.__pfPendingStation||'',timing:window.__pfLoadTiming||null,src:window.__viewerSource||'',usingSaved:window.__viewerUsingSaved||'',cached:!!(window.__pfCache&&window.__pfCache[window.__pfCurrentStation]),preloadDone:!!window.__pfPreloadDone,pstate:window.__pfPreloadState||null,inc:(window.__pfIncompleteAssets&&Object.keys(window.__pfIncompleteAssets))||[],glb:window.__pfProfGlb||null,holo:(typeof window.__pfQualityInfo==='function'?window.__pfQualityInfo().holo:null),quality:(typeof window.__pfQualityInfo==='function'?(window.__pfQualityInfo().level):null),qi:(typeof window.__pfQualityInfo==='function'?window.__pfQualityInfo():null),holoInfo:(window.__pfHolo||null),loop:(window.__pfLoopInfo?window.__pfLoopInfo():null),errs:(window.__pfErrors||[]).slice(-3),cache:(window.PF&&PF.cacheStats?PF.cacheStats():null)})");
   };
 
   async function visit(id, round, raw) {
@@ -105,7 +106,7 @@ try {
       if (!st.holoAt && w && w.holo === false && st.loadedAt) st.holoAt = now();
       if (st.sceneAt && st.loadedAt && st.holoAt && st.skelHideAt && !raw) { stage = 3; break; }
       if (st.sceneAt && st.loadedAt && st.holoAt && st.skelHideAt && raw && now() - t0 > 4000) { stage = 3; break; }
-      if (now() - t0 > 32000) { st.timeout = true; break; }
+      if (now() - t0 > VISIT_TIMEOUT) { st.timeout = true; break; }
       await sleep(120);
     }
     const tEnd = now();
@@ -132,15 +133,21 @@ try {
   }
 
   // 等后台预加载完成（用于区分冷/热）
+  const PRELOAD_WAIT_MAX = +arg('preload-wait', 150000);
   async function waitPreload(maxMs) {
-    const t0 = now();
-    while (now() - t0 < maxMs) {
+    const t0 = now(), lim = Math.min(maxMs, PRELOAD_WAIT_MAX);
+    let lastLog = 0;
+    while (now() - t0 < lim) {
       const w = await wvState();
       if (w && w.preloadDone) return { done: true, ms: now() - t0, cache: w.cache };
+      if (now() - lastLog > 5000) {
+        lastLog = now();
+        log('[preload] wait ' + Math.round(now() - t0) + 'ms err=' + ((w && (w.err || w.__err)) || '-') + ' cnt=' + (w && w.cache ? w.cache.count : '?') + ' state=' + JSON.stringify(w && w.pstate));
+      }
       await sleep(500);
     }
     const w = await wvState();
-    return { done: false, ms: now() - t0, cache: w && w.cache, preloadDone: w && w.preloadDone };
+    return { done: false, ms: now() - t0, cache: w && w.cache, preloadDone: w && w.preloadDone, pstate: w && w.pstate };
   }
 
   for (let r = 1; r <= ROUNDS; r++) {
@@ -154,7 +161,7 @@ try {
         await back();
       }
       // 第二轮前等预加载全部完成
-      report.preloadWait = await waitPreload(150000);
+      report.preloadWait = await waitPreload(PRELOAD_WAIT_MAX);
       log('[preload] ' + JSON.stringify(report.preloadWait));
     } else {
       report.meta.warmStartAt = now();

@@ -13939,6 +13939,12 @@
     return false;
   }
   var loopRaf = 0, loopOn = false;
+  var pfLoopFrames = 0, pfLoopLastNow = 0, pfLoopHoloNow = 0, pfLoopHoloT = 0;
+  window.__pfLoopInfo = function () {
+    return { on: loopOn, raf: loopRaf, idle: pfIdleMode, idleTimer: !!idleTimer, frames: pfLoopFrames, lastNow: Math.round(pfLoopLastNow),
+      holoNow: Math.round(pfLoopHoloNow), holoT: pfLoopHoloT, hidden: document.hidden, vis: document.visibilityState, paused: viewerPaused,
+      tPhase: pfHolo ? Math.round(pfHolo.tPhase || 0) : 0, durIn: pfHolo ? pfHolo.durIn : 0, perfNow: Math.round(performance.now()) };
+  };
   /* 按需渲染（P2 / E-2）：查看器空闲（无全息 / 无点云 / 相机静止 / 无环境重拍）时把 rAF 降频为低频定时
      刷新（600ms 一帧），交互/动画到来时由 loopSchedule 立即恢复 60fps；编辑器模式不降频。 */
   var idleTimer = 0, pfIdleMode = false, PF_IDLE_TICK_MS = 600;
@@ -14020,6 +14026,7 @@
   };
   function loop(now) {
     loopRaf = 0;
+    pfLoopFrames++;
     // 暂停/页面隐藏时不重新调度（停 rAF，不再每帧空转）；恢复由 loopSchedule 触发
     if (loopPausedNow()) { loopOn = false; qLast = 0; qFrames = 0; qTime = 0; return; }
     loopOn = true;
@@ -14029,8 +14036,9 @@
     if (VIEWER) pfPreviewTick(now || performance.now());
     updateSnapMark();
     var nowT = now || performance.now();
+    pfLoopLastNow = nowT;
     adaptQuality(nowT);
-    if (VIEWER && pfHolo && pfHolo.on) pfHoloTick(nowT);
+    if (VIEWER && pfHolo && pfHolo.on) { pfLoopHoloNow = nowT; pfHoloTick(nowT); }
     // 环境反射按需重拍：编辑后 260ms 空闲合并一次（主题/站点变化触发的 envMarkDirty/envCaptureNow 仍是即时的）；
     // 观察中心移动超过 7m 且距上次捕捉 ≥2s（V-03：原 800ms 节流在连续旋转/平移时仍会频繁重拍 CubeCamera+PMREM）
     if (envDirty && nowT - envLastTry > 260) envCaptureNow();
@@ -14676,6 +14684,8 @@
       pfHolo.on = true; pfHolo.phase = 'in'; pfHolo.reveal = 0; pfHolo.solid = 0; pfHolo.shown = false;
       pfHolo.t0 = performance.now(); pfHolo.tPhase = pfHolo.t0;
       window.__pfHolo = { on: true, phase: 'in', reveal: 0, solid: 0, meshes: srcs.length };
+      // pfHolo.on 置位后再调度一帧：此前若 viewerPaused 为真（与 pf-viewer-resume 竞态）loopSchedule 会被暂停判定吞掉，全息进度停在 0
+      try { loopSchedule(); } catch (eLS) {}
     } catch (e) { console.warn('全息生成启动失败', e); pfHoloStop(true); }
   }
   function pfHoloEase(k) { return k * k * (3 - 2 * k); }
@@ -14695,6 +14705,7 @@
     if (!mat) { pfHoloStop(true); return; }
     // rAF 时间戳可能早于长任务里记录的起始时刻，夹到 0 避免负进度
     var t = Math.max(0, now - pfHolo.tPhase);
+    pfLoopHoloT = t;
     mat.uniforms.uTime.value = now / 1000;
     if (pfHolo.scanMat) pfHolo.scanMat.uniforms.uTime.value = now / 1000;
     if (pfHolo.partMat) {
@@ -16047,6 +16058,7 @@
     var preloadTimer = 0, preloadGen = 0;
     // 缓存状态机：''/loading/building/built/warming/ready/failed/evicted
     var preloadState = {};
+    window.__pfPreloadState = preloadState;
     var preloadFailed = {};           // 失败负缓存：预加载失败不无限重试；用户进站时重试一次
     var preloadActive = null;         // 当前正在后台构建的站 { id, gen, done, built, builtP }，用户进入时复用其构建 Promise
     var stationLRU = [];              // 最近使用顺序（淘汰非当前站时按最久未用）
@@ -16601,13 +16613,13 @@
     // 全程分片并在片间让出事件循环：若用户此时点击切站，立即放弃剩余预热，不让点击等后台任务跑完。
     function warmCached(id, gen) {
       if (gen !== preloadGen || pfHolo.on || preloadBlocked()) return Promise.resolve(false);
-      if (id === window.__pfCurrentStation) return Promise.resolve(false);
+      if (id === window.__pfCurrentStation && !viewerPaused) return Promise.resolve(false);
       var c = stationCache[id];
       if (!c || c.warm || c.warming) return Promise.resolve(false);
       c.warming = true; c.state = 'warming'; preloadState[id] = 'warming';
       var __w0 = performance.now(), __wClip = 0, okW = false;
       // 该站正在被切过去（用户点了它）：预热立刻让出，改由 doSwitch 的切站流程按 seq 接管，避免两处同时编译同一套几何
-      var abortW = function () { return gen !== preloadGen || pfHolo.on || id === window.__pfCurrentStation || window.__pfPendingStation === id || preloadBlocked(); };
+      var abortW = function () { return gen !== preloadGen || pfHolo.on || (id === window.__pfCurrentStation && !viewerPaused) || window.__pfPendingStation === id || preloadBlocked(); };
       var fail = function () { c.warming = false; c.state = 'built'; preloadState[id] = 'built'; return false; };
       var yield0 = function () { return new Promise(function (res) { if (window.__pfNextPaint) window.__pfNextPaint(res); else setTimeout(res, 0); }); };
       return yield0().then(function () {
@@ -16659,7 +16671,7 @@
       var ids = stationIdsAll(), heavy = null, light = null, warmId = null, waitPkg = false;
       for (var i = 0; i < ids.length; i++) {
         var id = ids[i];
-        if (id === window.__pfCurrentStation) continue;
+        if (id === window.__pfCurrentStation && !viewerPaused) continue;
         var cEntry = stationCache[id];
         if (cEntry && cEntry.incomplete) {
           // 残缺缓存（缺外部场景）：后台重试一次完整重建，成功即覆盖，不让编辑端只有通过进站才能修复
@@ -17079,7 +17091,7 @@
         viewerPaused = true;
         try { PF.cancelCamAnim(); } catch (eP) {}
         try { if (loopPausedNow()) loopStop(); } catch (eP2) {}
-        schedulePreload(600);
+        schedulePreload(120);
         return;
       }
       // 宿主详情页布局变化：右侧面板宽度 / 底部按钮占位，右下角视角工具条按安全区让开

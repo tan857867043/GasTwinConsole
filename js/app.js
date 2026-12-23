@@ -1977,10 +1977,14 @@
     modelFrame = wv;
     // Electron 的 guest 视口偶尔会停在旧尺寸（详情面板 scale 动画 / 隐藏后首次显示时）。
     // 用 display:none -> flex 的一次重排强制 Chromium 重新同步，不销毁 webContents、不 reload。
+    // 用高度 ±1px 触发一次重排让 guest 视口重新同步；不能用 display:none 切换：
+    // webview 被 display:none 时 guest 会被判定隐藏并暂停 rAF，恢复同帧完成时偶发收不到可见性变化，
+    // 全息转场/切站回执（都在 rAF 里）会永久停住。
     reflowViewer = function () {
-      modelFrame.style.display = 'none';
+      var h0 = modelFrame.style.height;
+      modelFrame.style.height = 'calc(100% - 1px)';
       void modelFrame.offsetWidth;
-      modelFrame.style.display = '';   // 恢复 webview 默认的 flex
+      modelFrame.style.height = h0;
     };
     // webview 回传走 preload 桥的 ipc-message，不进 window.message
     wv.addEventListener('ipc-message', function (e) {
@@ -2088,7 +2092,8 @@
       }, SKEL_WATCHDOG_BUILD_MS);
     }
     var id = st.id;
-    // 先让加载层画出一帧再发构建消息；rAF 在窗口被遮挡/最小化时可能不触发，加定时器兜底，消息只发一次
+    // 未命中缓存时才等加载层画出一帧再发构建消息；命中缓存没有加载层，立即发以压低热切延迟。
+    // rAF 在窗口被遮挡/最小化时可能不触发，未命中路径加定时器兜底，消息只发一次。
     var sentSwitch = false;
     var fireSwitch = function () {
       if (sentSwitch) return;
@@ -2100,8 +2105,11 @@
         pendingStation = id;
       }
     };
-    requestAnimationFrame(function () { if (lastSceneId !== id) return; setTimeout(function () { if (lastSceneId === id) fireSwitch(); }, 0); });
-    laterDetail(function () { fireSwitch(); }, 90);
+    if (cachedHit) fireSwitch();
+    else {
+      requestAnimationFrame(function () { if (lastSceneId !== id) return; setTimeout(function () { if (lastSceneId === id) fireSwitch(); }, 0); });
+      laterDetail(function () { fireSwitch(); }, 90);
+    }
     pendingStation = null;
   }
   function onViewerEvent(d) {
