@@ -1,6 +1,14 @@
 // P1 A-1/A-3：从运行中的查看器场景提取站场 GLB（离线资产管线的源数据）
 // 原理：走真实 Electron + gt-res:// 读取 Content/<站>.pkg/.res，等站场实体场景构建完成后，
 // 调用编辑器同源的 PF.buildStationGLB({ keepJpeg: true }) 导出二进制 GLB，经 CDP 分块回传落盘。
+// 源 GLB 必须从旧 .res 场景构建：查看器命中 .pkg.assets(schemaVersion=2) 时会走 loadStationGLB
+// （window.__viewerSource = 'published-glb'），此时导出等于把已离线压缩（WebP / meshopt 量化 /
+// 材质去重 / 默认值省略）的成品再导一次，属有损二次导出。故每站在 gotoStation 前通过 wvEval
+// 设 window.__pfForceLegacyRes = true（由 viewerLoadSaved 读取；未设置时展示端行为不变），
+// 并在就绪与打包前校验开关与 source，仍为 published-glb 或非旧路径时直接失败而不是静默写出。
+// 时序依据：switchViewerStation 只在 webview 没有 src 时才 setAttribute('src')
+// （js/app.js:2035/2044），切站走 pf-switch-station 消息（js/app.js:2081），webview 文档不重建，
+// 标志在整轮有效；每站进入前重设 + 就绪校验 + 打包前复查，用于防后续改成文档重载后静默踩坑。
 // 用法：node tools/assets/export_station_glb.mjs [--stations=pj,zx,wz] [--out=artifacts/glb_src]
 import { spawn } from 'child_process';
 import { createRequire } from 'module';
@@ -69,18 +77,24 @@ async function main() {
   const result = [];
   for (const id of STATIONS) {
     const t0 = Date.now();
+    // 进入站场前先钉住旧 .res 路径开关（见文件头说明），设不上就停，不带着未知来源继续导
+    const forced = await wvEval("(function(){window.__pfForceLegacyRes=true;return JSON.stringify({forced:window.__pfForceLegacyRes===true});})()");
+    if (!forced || forced.forced !== true) throw new Error(id + ' 不能在查看器设置 __pfForceLegacyRes：' + JSON.stringify(forced));
     console.log('[export] 进入站场', id);
     await ev(`window.__dtApp.gotoStation(${JSON.stringify(id)})`);
     let state = null;
     for (let i = 0; i < 240; i++) {
-      state = await wvEval("JSON.stringify({phase:(window.PF&&PF.getMachineState&&PF.getMachineState().phase)||'',cur:window.__pfCurrentStation||'',src:window.__viewerSource||'',built:window.__stationSceneBuilt})");
+      state = await wvEval("JSON.stringify({phase:(window.PF&&PF.getMachineState&&PF.getMachineState().phase)||'',cur:window.__pfCurrentStation||'',src:window.__viewerSource||'',forced:window.__pfForceLegacyRes===true,built:window.__stationSceneBuilt})");
       if (state && state.phase === 'ready' && state.cur === id) break;
       await sleep(300);
     }
     if (!state || state.phase !== 'ready' || state.cur !== id) throw new Error(id + ' 未进入 ready 态：' + JSON.stringify(state));
+    if (state.forced !== true) throw new Error(id + ' __pfForceLegacyRes 丢失（webview 文档可能被重建）：' + JSON.stringify(state));
+    if (state.src === 'published-glb') throw new Error(id + ' 仍从成品 GLB 加载（source=published-glb）：查看器未支持 __pfForceLegacyRes，拒绝成品二次导出');
+    if (state.src !== 'published' && state.src !== 'local') throw new Error(id + ' 非旧 .res/.pkg 路径（source=' + JSON.stringify(state.src) + '），拒绝导出');
     console.log('[export] 场景就绪', id, state.src, (Date.now() - t0) + 'ms');
-    // 在查看器上下文打包 GLB，结果暂存全局，按 4MB 分块取回
-    const gen = await wvEval("(function(){try{var r=PF.buildStationGLB({keepJpeg:true});window.__pfExportBuf=r.bytes;return JSON.stringify({ok:true,stats:r.stats,len:r.bytes.length});}catch(e){return JSON.stringify({ok:false,err:String(e&&e.message||e)});}})()");
+    // 在查看器上下文打包 GLB，结果暂存全局，按 4MB 分块取回；打包前再确认开关未被清掉
+    const gen = await wvEval("(function(){try{if(window.__pfForceLegacyRes!==true)return JSON.stringify({ok:false,err:'__pfForceLegacyRes lost before buildStationGLB'});var r=PF.buildStationGLB({keepJpeg:true});window.__pfExportBuf=r.bytes;return JSON.stringify({ok:true,stats:r.stats,len:r.bytes.length});}catch(e){return JSON.stringify({ok:false,err:String(e&&e.message||e)});}})()");
     if (!gen || !gen.ok) throw new Error(id + ' GLB 打包失败：' + JSON.stringify(gen));
     const CHUNK = 1024 * 1024;
     const parts = [];
