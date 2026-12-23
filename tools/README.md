@@ -56,3 +56,10 @@
 | 交付必过的检查/验收 | 根目录 + `tools/lib/harness.mjs`，并在本 README 登记 | 是（加 `npm run …`，必要时接入 `verify_all.mjs`） |
 | 排查某问题的临时探针 | `tools/dev/` | 否 |
 | 重新生成瓦片/图标/模型等素材 | `tools/assets/` | 否 |
+
+## 重构新增工具（2026-12-23）
+
+- `tools/assets/export_station_glb.mjs`：Electron CDP 从已加载站场场景调用 `PF.buildStationGLB` 分块导出源 GLB。
+- `tools/assets/convert_stations.mjs`：gltf-transform 离线压缩（dedup/instance/join/prune → WebP ≤2K → meshopt）并写 `Content/*.glb`、更新 `manifest.json` 与 `.pkg.assets`。
+- `tools/verify_state.mjs` / `tools/verify_perf.mjs` / `tools/verify_resource.mjs`：组合态、交互水准（gate/strict 两档）、连续切站资源闭环硬断言，均已并入 `verify_all.mjs`。
+- `tools/assets/make_lowzoom_tiles.py --pad-only`：z9 外圈 5 圈补位（只复制不重采样）。
