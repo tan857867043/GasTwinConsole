@@ -101,16 +101,16 @@ function gitDirtyFiles() {
 }
 
 /* ---------------- 子进程执行（实时输出并落日志） ---------------- */
-function cleanEnv() {
+function cleanEnv(extra) {
   const env = { ...process.env };
   delete env.ELECTRON_RUN_AS_NODE;      // 宿主/调试器注入会顶掉 Electron 入口
   env.NODE_OPTIONS = '';                 // 避免外部 NODE_OPTIONS 干扰 electron-builder
-  return env;
+  return Object.assign(env, extra || {});
 }
-function run(cmd, args, label) {
+function run(cmd, args, label, extraEnv) {
   log(`$ ${label || (path.basename(cmd) + ' ' + args.join(' '))}`);
   return new Promise((resolve) => {
-    const child = spawn(cmd, args, { cwd: ROOT, env: cleanEnv(), stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
+    const child = spawn(cmd, args, { cwd: ROOT, env: cleanEnv(extraEnv), stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
     let tail = '';
     const onData = (buf) => {
       const s = buf.toString('utf8');
@@ -250,7 +250,7 @@ async function main() {
   }
 
   /* ---- 2. 门禁 ---- */
-  log('[2/5] 门禁（静态检查 + 单测）');
+  log('[2/5] 门禁（静态检查 + 单测 + 一键验收）');
   if (opt.skipGate) {
     log('已跳过（--skip-gate）');
   } else {
@@ -258,6 +258,9 @@ async function main() {
     if (r1.code !== 0) fail('静态检查（check_static）未通过，终止构建');
     const r2 = await run(NODE, ['--test'], 'node --test');
     if (r2.code !== 0) fail('单元测试未通过（node --test），终止构建');
+    const r3 = await run(NODE, [path.join(ROOT, 'tools', 'verify_all.mjs'), '--skip-static', '--skip-unit', '--skip-release'],
+      'node tools/verify_all.mjs --skip-static --skip-unit --skip-release');
+    if (r3.code !== 0) fail('一键验收 verify_all 未通过（界面/截图/冒烟/详情/组合态/性能/资源），终止构建');
   }
 
   /* ---- 3. 构建 electron-builder ---- */
@@ -359,16 +362,33 @@ async function main() {
   /* ---- 5. 校验 ---- */
   log('[5/5] 校验交付目录');
   if (opt.skipVerify) {
-    log('已跳过 verify_release（--skip-verify）');
+    log('已跳过 verify_release 与交付程序冒烟（--skip-verify）');
   } else {
-    const rv = await run(NODE, [path.join(ROOT, 'tools', 'verify_release.mjs'), '--dir', opt.outDir], 'node tools/verify_release.mjs --dir ' + opt.outDir);
+    const rvArgs = [path.join(ROOT, 'tools', 'verify_release.mjs'), '--dir', opt.outDir, '--strict'];
+    if (opt.allowDemo) rvArgs.push('--allow-demo');
+    const rv = await run(NODE, rvArgs, 'node tools/verify_release.mjs --dir ' + opt.outDir + ' --strict' + (opt.allowDemo ? ' --allow-demo' : ''));
     if (rv.code !== 0) fail('verify_release 校验失败');
     if (fallback) {
-      log('说明：verify_release 的 asar 比对固定读取 dist/win-unpacked；回退模式下该目录仍是旧的，相关告警不代表交付物有问题。');
-      log('附加校验（交付目录自身的 app.asar 与源码）：');
+      log('回退模式附加校验（交付目录自身的 app.asar 与源码）：');
       const okAsar = verifyDeliveryAsar(opt.outDir);
       if (okAsar === false) fail('交付目录 app.asar 与源码不一致');
     }
+    // 交付目录可执行文件冒烟（经外层启动器拉起 Engine 引擎，--smoke-test 自动使用临时 userData）
+    log('交付目录可执行文件冒烟（GasTwinConsole.exe --smoke-test）...');
+    const exe = path.join(opt.outDir, 'GasTwinConsole.exe');
+    if (!fs.existsSync(exe)) fail('交付目录缺少 GasTwinConsole.exe');
+    const smokeOut = path.join(ROOT, 'artifacts', 'release', 'delivered-smoke.png');
+    fs.mkdirSync(path.dirname(smokeOut), { recursive: true });
+    const rs = spawnSync(exe, ['--smoke-test'], {
+      cwd: opt.outDir, env: cleanEnv({ SMOKE_OUT: smokeOut }), encoding: 'utf8', timeout: 150000, windowsHide: true, maxBuffer: 8 * 1024 * 1024
+    });
+    const smokeText = String((rs.stdout || '') + (rs.stderr || ''));
+    logRaw(smokeText);
+    let smokeOk = false;
+    const sm = smokeText.match(/SMOKE_RESULT (\{.*\})/);
+    if (sm) { try { const parsed = JSON.parse(sm[1]); smokeOk = parsed && parsed.ok === true; } catch (e) {} }
+    if (!smokeOk) fail('交付目录 GasTwinConsole.exe --smoke-test 未通过（status=' + rs.status + '）：' + smokeText.replace(/\s+/g, ' ').slice(-400));
+    else log('交付目录可执行文件冒烟通过');
   }
 
   /* ---- 清理回退临时构建目录 ---- */

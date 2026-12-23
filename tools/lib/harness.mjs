@@ -200,6 +200,6 @@ export function runStep(label, cmd, args, opts = {}) {
   let parsed = null;
   const m = out.match(/(SMOKE_RESULT|DETAIL_RESULT) (\{.*\})/);
   if (m) { try { parsed = JSON.parse(m[2]); } catch (e) {} }
-  const ok = r.status === 0 && (!parsed || parsed.ok === true);
+  const ok = r.status === 0 && (!parsed || parsed.ok === true) && (!opts.requireResult || (!!parsed && parsed.ok === true));
   return { label, ok, ms, status: r.status, parsed, out };
 }

@@ -91,10 +91,10 @@ for (const f of ['LICENSE.electron.txt', 'LICENSES.chromium.html']) {
 // 外层启动器
 fs.copyFileSync(launcher, path.join(outDir, 'GasTwinConsole.exe'));
 
-// 数据目录：只同步站点资源包。用 copy-only（不加 /MIR）：交付目录里的资源包常由编辑器直接发布到
-// 客户交付目录（Content/），源目录为空时也绝不能清掉它们；源目录有新包时覆盖同名文件。
+// 数据目录：以源 Content/ 为准做镜像同步（/MIR 清掉清单之外的旧文件/未登记模型），
+// 再按交付目录实际文件重建 manifest.json，保证交付 Content 与 manifest 一一对应。
 fs.mkdirSync(dataSrc, { recursive: true });
-robocopy(dataSrc, outData, false);
+robocopy(dataSrc, outData, true);
 
 // 交付目录 Content 清单：按交付目录实际文件生成（客户/编辑器发布进交付目录的包也计入）
 const outManifest = buildManifest(outData);
@@ -162,16 +162,16 @@ const guideLines = [
   '六、已知限制',
   '  资源包齐全站场：' + (completeCodes.length ? completeCodes.join('、') : '无'),
   '  缺资源包站场：' + missingText,
-  ...(outManifest.missing.length
-    ? ['  缺包站场进入详情时三维视图回落为程序化占位演示场景，不代表真实站场模型；补齐资源包覆盖 Content/ 后即可恢复。']
-    : []),
+  '  模型内容口径：缺资源包站场进入详情时三维视图回落为程序化演示模型；ZX-04 资源包模型仅含设备与管线，不含站房/场地模型。',
+  '  上述内容属演示回退口径，不代表真实站场模型；补齐资源包覆盖 Content/ 后即可恢复。',
+  '  面板口径：主屏与详情两侧面板当前为占位（仅保留标题），待客户确认内容需求后接入（index.html body.layout-confirm 单开关控制）。',
   '  当前安装包未做代码签名，干净机器首次运行可能提示「未知发布者」，按系统提示允许运行即可。',
   '',
   '七、验收命令（在源码目录执行）',
-  '  npm run check          # L0 静态门禁（语法 + 必需文件 + package.json 白名单）',
-  '  npm run test:unit      # L1 单元测试（node --test test/）',
-  '  npm run verify         # 静态 + 界面回归 + 桌面冒烟(smoke) + 详情自检(detail)',
-  '  npm run verify:release # 校验本交付目录：VERSION.txt / Content 清单哈希 / asar 与源码一致性',
+  '  npm run check          # L0 静态门禁（语法 + 必需文件 + package.json 白名单 + CSP 内联哈希）',
+  '  npm run test:unit      # L1 单元测试（node --test）',
+  '  npm run verify         # 静态 + 单测 + 界面/截图 + 冒烟 + 详情 + 组合态 + 性能(strict) + 资源 + 交付校验',
+  '  node tools/verify_release.mjs --dir "dist/川渝输气管网数字孪生监控台" --strict --allow-demo  # 独立校验交付目录（补齐资源包后去掉 --allow-demo）',
   '',
   '八、资源清单（Content/manifest.json）',
   '  schemaVersion = ' + outManifest.schemaVersion + '，生成时间 ' + outManifest.generatedAt,

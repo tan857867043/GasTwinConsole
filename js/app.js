@@ -25,7 +25,7 @@
     if (res && res.state && res.state.epoch !== detailSeq) detailSeq = res.state.epoch;
     return res;
   }
-  var MONO_FONT = '9px "JetBrains Mono", "Cascadia Mono", Consolas, monospace';
+  var MONO_FONT = '12px "JetBrains Mono", "Cascadia Mono", Consolas, monospace';
   var LABEL_FONT = '600 15px "Microsoft YaHei", "PingFang SC", "Segoe UI", sans-serif';
   var ST_COLOR = { normal: '#37c08a', alarm: '#e5615c' };
   function hexA(hex, a) {
@@ -740,7 +740,7 @@
       ADMIN_GEO.forEach(function (f) {
         var p = toScreen(f.c[0], f.c[1]);
         if (p.x < 48 || p.x > W - 48 || p.y < 84 || p.y > H - 34) return;
-        ctx.font = '11.5px "Microsoft YaHei","PingFang SC",sans-serif';
+        ctx.font = '12px "Microsoft YaHei","PingFang SC",sans-serif';
         ctx.fillStyle = on ? 'rgba(214,234,245,.9)' : 'rgba(190,214,228,.72)';
         ctx.fillText(f.n, p.x, p.y);
       });
@@ -752,7 +752,7 @@
       if (!ADMIN_KEYS[f.n]) return;
       var p = toScreen(f.c[0], f.c[1]);
       if (p.x < 48 || p.x > W - 48 || p.y < 84 || p.y > H - 34) return;
-      ctx.font = (f.lv === 1 ? '11.5px ' : '10.5px ') + '"Microsoft YaHei","PingFang SC",sans-serif';
+      ctx.font = (f.lv === 1 ? '12px ' : '12px ') + '"Microsoft YaHei","PingFang SC",sans-serif';
       ctx.fillStyle = on
         ? (f.lv === 1 ? 'rgba(214,234,245,.9)' : 'rgba(192,218,234,.82)')
         : (f.lv === 1 ? 'rgba(190,214,228,.72)' : 'rgba(168,198,216,.66)');
@@ -1288,7 +1288,7 @@
     return tileOk + '|' + tileFail + '|' + (hillOn ? hillOk : -1);
   }
   function isBusy(now) {
-    return drag.on || !!anim || !!hoverId || now - lastInteract < 220;
+    return drag.on || !!anim || now - lastInteract < 220;
   }
   function renderBase() {
     if (!baseCv) {
@@ -1303,27 +1303,30 @@
     var mainCtx = ctx, oldW = W, oldH = H;
     ctx = baseCtx; W = cw; H = ch;
     ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
-    drawBase();
-    drawTiles();
-    drawHill();
-    drawGeoBase();
-    drawGeoLabels();
-    // 参考大屏：深海军蓝沙盘底图 —— 保留卫星影像真实纹理，去饱和 + 深蓝着色 + 压暗，
-    // 让亮青 / 橙色发光管网与标记成为画面主角。
-    ctx.save();
-    ctx.globalCompositeOperation = 'saturation';
-    ctx.fillStyle = 'hsl(212, 22%, 50%)';
-    ctx.fillRect(0, 0, cw, ch);
-    ctx.globalCompositeOperation = 'color';
-    ctx.globalAlpha = 0.52;
-    ctx.fillStyle = '#1d4a80';
-    ctx.fillRect(0, 0, cw, ch);
-    ctx.globalCompositeOperation = 'source-over';
-    ctx.globalAlpha = 0.4;
-    ctx.fillStyle = '#03102a';
-    ctx.fillRect(0, 0, cw, ch);
-    ctx.restore();
-    ctx = mainCtx; W = oldW; H = oldH;
+    try {
+      drawBase();
+      drawTiles();
+      drawHill();
+      drawGeoBase();
+      drawGeoLabels();
+      // 参考大屏：深海军蓝沙盘底图 —— 保留卫星影像真实纹理，去饱和 + 深蓝着色 + 压暗，
+      // 让亮青 / 橙色发光管网与标记成为画面主角。
+      ctx.save();
+      ctx.globalCompositeOperation = 'saturation';
+      ctx.fillStyle = 'hsl(212, 22%, 50%)';
+      ctx.fillRect(0, 0, cw, ch);
+      ctx.globalCompositeOperation = 'color';
+      ctx.globalAlpha = 0.52;
+      ctx.fillStyle = '#1d4a80';
+      ctx.fillRect(0, 0, cw, ch);
+      ctx.globalCompositeOperation = 'source-over';
+      ctx.globalAlpha = 0.4;
+      ctx.fillStyle = '#03102a';
+      ctx.fillRect(0, 0, cw, ch);
+      ctx.restore();
+    } finally {
+      ctx = mainCtx; W = oldW; H = oldH;
+    }
     baseLayerKey = layerKey();
     baseDirty = false;
   }
@@ -1437,13 +1440,20 @@
   function cancelIntro() {
     if (introTimer) { clearTimeout(introTimer); introTimer = 0; }
   }
+  // 用户主动交互时立即终止平滑缩放/惯性滑行（俯冲中的进站镜头不打断）
+  function cancelMotion() {
+    zoomAnim = null; inertia = null;
+    if (anim && !detailOpen && !mapView.classList.contains('diving')) {
+      cancelAnimationFrame(anim); anim = null; animTarget = null;
+    }
+  }
   canvas.addEventListener('pointerdown', function (e) {
     if (detailOpen) return;
     cancelIntro();
     lastInteract = performance.now();
     drag.on = true; drag.x = e.clientX; drag.y = e.clientY; drag.moved = 0;
     drag.vx = 0; drag.vy = 0; drag.t = 0;
-    inertia = null; zoomAnim = null;
+    cancelMotion();
     canvas.classList.add('dragging');
     try { canvas.setPointerCapture(e.pointerId); } catch (err) {}
   });
@@ -1511,6 +1521,7 @@
     if (detailOpen) return;
     e.preventDefault();
     cancelIntro();
+    if (anim) { cancelAnimationFrame(anim); anim = null; }
     var pc = clientToCanvas(e.clientX, e.clientY);
     var mx = pc.x, my = pc.y;
     var geo = screenToGeo(mx, my);
@@ -1533,7 +1544,7 @@
     var geo = screenToGeo(pc.x, pc.y);
     var nz = clamp(view.zoom + 1.15, ZMIN, ZMAX);
     var p = project(geo.lon, geo.lat, nz);
-    zoomAnim = null; inertia = null;
+    cancelMotion();
     animateTo(x2lon(p.x - (pc.x - W / 2), nz), y2lat(p.y - (pc.y - H / 2), nz), nz, 560);
   });
 
@@ -1982,6 +1993,12 @@
       if (e && e.errorCode === -3) return;
       setViewerError('VIEWER_LOAD_FAIL', '三维视图页面加载失败（' + (e && e.errorDescription ? e.errorDescription : '网络或文件不可读') + '）');
     });
+    wv.addEventListener('render-process-gone', function (e) {
+      var det = (e && e.details) || e || {};
+      var reason = det.reason || 'unknown';
+      if (reason === 'clean-exit') return;
+      setViewerError('VIEWER_CRASH', '三维查看器进程异常退出（' + reason + '），请返回总览后重试', true);
+    });
     // console-message 仅供调试（默认静默）
     wv.addEventListener('console-message', function () {});
   } else {
@@ -2030,8 +2047,6 @@
     lastSceneId = null;
     sceneReadyId = null;
     viewerCached = {};
-    var __wrap=document.querySelector('.stage-wrap');
-    if (window.dt && window.dt.isDesktop) console.log('BOOT_WRAP_H=' + (__wrap?Math.round(__wrap.getBoundingClientRect().height):'none') + ' WV_H=' + modelFrame.getAttribute('height'));
     viewerSetSrc(EDITOR + '&viewer=1');
   }
   function switchViewerStation(st) {
@@ -2077,6 +2092,7 @@
     var sentSwitch = false;
     var fireSwitch = function () {
       if (sentSwitch) return;
+      if (lastSceneId !== id) { sentSwitch = true; return; }   // 期间已切站/取消：丢弃过期发送
       sentSwitch = true;
       if (!viewerPost({ type: 'pf-switch-station', id: id })) {
         // 发送失败（查看器窗口尚未就绪）：撤销去重标记，等就绪回执到达后重发
@@ -2084,8 +2100,8 @@
         pendingStation = id;
       }
     };
-    requestAnimationFrame(function () { setTimeout(fireSwitch, 0); });
-    setTimeout(fireSwitch, 90);
+    requestAnimationFrame(function () { if (lastSceneId !== id) return; setTimeout(function () { if (lastSceneId === id) fireSwitch(); }, 0); });
+    laterDetail(function () { fireSwitch(); }, 90);
     pendingStation = null;
   }
   function onViewerEvent(d) {
@@ -2126,6 +2142,8 @@
       return;
     }
     if (d.type === 'pf-viewer-switched') {
+      var demoBadge = $('#stageDemoBadge');
+      if (demoBadge) demoBadge.hidden = d.source !== 'demo';
       sceneReadyId = d.id;
       if (lastSceneId !== d.id) return;   // 过期回执（期间已切到别的站）
       if (d.cached) viewerCached[d.id] = true;   // 命中缓存即同步标记，避免后台预热被打断时漏发 pf-station-cached
@@ -2278,6 +2296,7 @@
 
   // 详情页打开期间画面停更，先缓存站点周边 z15 瓦片，关闭详情时立刻是高清影像
   function warmStationTiles(s) {
+    var jobs = [];
     // z15 特写（15×11）+ z12 过渡层（11×9），与俯冲期间的请求限制范围一致
     [[15, 7, 5], [12, 5, 4]].forEach(function (cfg) {
       var z = cfg[0], rx = cfg[1], ry = cfg[2];
@@ -2287,7 +2306,7 @@
         for (var dy = -ry; dy <= ry; dy++) {
           var x = cx + dx, y = cy + dy;
           if (x < 0 || x >= n || y < 0 || y >= n) continue;
-          getTile(z, x, y);
+          jobs.push({ hill: false, z: z, x: x, y: y });
         }
       }
     });
@@ -2300,10 +2319,20 @@
         for (var dy = -ry; dy <= ry; dy++) {
           var x = cx + dx, y = cy + dy;
           if (x < 0 || x >= n || y < 0 || y >= n) continue;
-          getHill(z, x, y);
+          jobs.push({ hill: true, z: z, x: x, y: y });
         }
       }
     });
+    // 分片发送（每批 8 个，让出一帧）：避免进站瞬间一次性创建 200+ 并发请求
+    var i = 0;
+    function step() {
+      for (var n = 0; n < 8 && i < jobs.length; n++, i++) {
+        var it = jobs[i];
+        if (it.hill) getHill(it.z, it.x, it.y); else getTile(it.z, it.x, it.y);
+      }
+      if (i < jobs.length) laterDetail(step, 12);
+    }
+    step();
   }
 
   function openDetail(st) {
@@ -2596,10 +2625,10 @@
       if (k === 'f' || k === 'F') { toggleFullscreen(); e.preventDefault(); return; }
       return;
     }
-    if (k === 'ArrowLeft') { panByCanvas(110, 0); lastInteract = performance.now(); e.preventDefault(); return; }
-    if (k === 'ArrowRight') { panByCanvas(-110, 0); lastInteract = performance.now(); e.preventDefault(); return; }
-    if (k === 'ArrowUp') { panByCanvas(0, 80); lastInteract = performance.now(); e.preventDefault(); return; }
-    if (k === 'ArrowDown') { panByCanvas(0, -80); lastInteract = performance.now(); e.preventDefault(); return; }
+    if (k === 'ArrowLeft') { cancelMotion(); panByCanvas(110, 0); lastInteract = performance.now(); e.preventDefault(); return; }
+    if (k === 'ArrowRight') { cancelMotion(); panByCanvas(-110, 0); lastInteract = performance.now(); e.preventDefault(); return; }
+    if (k === 'ArrowUp') { cancelMotion(); panByCanvas(0, 80); lastInteract = performance.now(); e.preventDefault(); return; }
+    if (k === 'ArrowDown') { cancelMotion(); panByCanvas(0, -80); lastInteract = performance.now(); e.preventDefault(); return; }
     if (k === 'Home') { fitOverview(); e.preventDefault(); return; }
     if (k === '+' || k === '=') { zoomStep(0.9); e.preventDefault(); return; }
     if (k === '-' || k === '_') { zoomStep(-0.9); e.preventDefault(); return; }
@@ -2740,7 +2769,14 @@
     if (!drag.on && !anim && !hoverId && !moving && now - lastFrameDraw < 33) return;
     lastFrameDraw = now;
     var t0 = performance.now();
-    draw(now);
+    try {
+      draw(now);
+    } catch (err) {
+      if (!frame.errAt || t0 - frame.errAt > 1000) {
+        frame.errAt = t0;
+        try { console.warn('[map] draw 异常', err); } catch (eL) {}
+      }
+    }
     var cost = performance.now() - t0;
     perf.ms = perf.ms ? perf.ms * 0.9 + cost * 0.1 : cost;
     prefetchTick(now);

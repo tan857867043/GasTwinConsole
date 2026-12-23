@@ -11,7 +11,7 @@
      · 支持 --smoke-test / --detail-test：启动后自检并截图退出，用于自动化验证
    ========================================================================== */
 'use strict';
-const { app, BrowserWindow, ipcMain, Menu, shell, protocol, session } = require('electron');
+const { app, BrowserWindow, ipcMain, Menu, shell, protocol, session, screen } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const crypto = require('crypto');
@@ -26,13 +26,26 @@ const APP_ROOT = path.join(__dirname, '..');
    userData/logs/main-YYYY-MM-DD.log，行格式：ISO [pid] [level] msg
    单文件超过 5MB 轮转为 .1（只保留一份）；任何写日志失败都不得抛出。 ---------------- */
 const LOG_MAX_BYTES = 5 * 1024 * 1024;
+const LOG_KEEP_DAYS = 14;
 const LOG_DIR_CACHE = { dir: '' };
+
+function pruneOldLogs(dir) {
+  try {
+    const cutoff = Date.now() - LOG_KEEP_DAYS * 24 * 3600 * 1000;
+    for (const name of fs.readdirSync(dir)) {
+      if (!/^main-\d{4}-\d{2}-\d{2}\.log(\.\d+)?$/.test(name)) continue;
+      const file = path.join(dir, name);
+      try { if (fs.statSync(file).mtimeMs < cutoff) fs.unlinkSync(file); } catch (e) {}
+    }
+  } catch (e) {}
+}
 
 function logDir() {
   if (LOG_DIR_CACHE.dir) return LOG_DIR_CACHE.dir;
   try {
     const dir = path.join(app.getPath('userData'), 'logs');
     fs.mkdirSync(dir, { recursive: true });
+    pruneOldLogs(dir);
     LOG_DIR_CACHE.dir = dir;
     return dir;
   } catch (e) { return ''; }
@@ -237,6 +250,65 @@ link.on('unsolicited', info => {
   sendDeviceEvent({ type: 'unsolicited', protocol: payload.protocol, text: payload.text, hex: payload.hex });
 });
 
+function readMainLogTail(maxBytes) {
+  try {
+    const file = logFilePath();
+    if (!file || !fs.existsSync(file)) return '';
+    const st = fs.statSync(file);
+    const len = Math.min(st.size, maxBytes);
+    const fd = fs.openSync(file, 'r');
+    try {
+      const buf = Buffer.alloc(len);
+      fs.readSync(fd, buf, 0, len, st.size - len);
+      return buf.toString('utf8');
+    } finally { fs.closeSync(fd); }
+  } catch (e) { return ''; }
+}
+
+/* ---------------- 崩溃状态与窗口几何持久化 ---------------- */
+function crashStatePath() { return path.join(app.getPath('userData'), 'crash-state.json'); }
+function loadCrashState() {
+  try {
+    const j = JSON.parse(fs.readFileSync(crashStatePath(), 'utf8'));
+    return Array.isArray(j.crashTimes) ? j.crashTimes.filter(x => Number.isFinite(x)) : [];
+  } catch (e) { return []; }
+}
+function saveCrashState() {
+  try {
+    fs.mkdirSync(path.dirname(crashStatePath()), { recursive: true });
+    fs.writeFileSync(crashStatePath(), JSON.stringify({ crashTimes }), 'utf8');
+  } catch (e) {}
+}
+function windowStatePath() { return path.join(app.getPath('userData'), 'window-state.json'); }
+function loadWindowState() {
+  try {
+    const j = JSON.parse(fs.readFileSync(windowStatePath(), 'utf8'));
+    if (!j || typeof j !== 'object') return null;
+    const b = { x: j.x, y: j.y, width: j.width, height: j.height, maximized: !!j.maximized };
+    if (![b.width, b.height].every(Number.isFinite) || b.width < 800 || b.height < 600) return null;
+    if (Number.isFinite(b.x) && Number.isFinite(b.y)) {
+      let visible = false;
+      try {
+        visible = screen.getAllDisplays().some(d => {
+          const a = d.workArea;
+          return b.x < a.x + a.width && b.x + b.width > a.x && b.y < a.y + a.height && b.y + b.height > a.y;
+        });
+      } catch (e) { visible = false; }
+      if (!visible) { delete b.x; delete b.y; }
+    } else { delete b.x; delete b.y; }
+    return b;
+  } catch (e) { return null; }
+}
+function saveWindowState() {
+  if (!win || win.isDestroyed()) return;
+  try {
+    const b = win.getBounds();
+    const st = { x: b.x, y: b.y, width: b.width, height: b.height, maximized: win.isMaximized() };
+    fs.mkdirSync(path.dirname(windowStatePath()), { recursive: true });
+    fs.writeFileSync(windowStatePath(), JSON.stringify(st), 'utf8');
+  } catch (e) {}
+}
+
 /* ---------------- 崩溃恢复：10 分钟窗口内 ≤3 次自动 reload，超过则加载崩溃提示页 ---------------- */
 const CRASH_WINDOW_MS = 10 * 60 * 1000;
 const CRASH_MAX_RELOADS = 3;
@@ -247,10 +319,21 @@ let crashReloadTimer = null;
 let quitting = false;
 
 function resetCrashState() {
-  crashTimes = [];
+  const now = Date.now();
+  crashTimes = loadCrashState().filter(t => now - t <= CRASH_WINDOW_MS);
   recoveredPending = null;
   crashFallback = false;
   if (crashReloadTimer) { clearTimeout(crashReloadTimer); crashReloadTimer = null; }
+}
+
+function loadCrashPage() {
+  crashFallback = true;
+  recoveredPending = null;
+  if (crashReloadTimer) { clearTimeout(crashReloadTimer); crashReloadTimer = null; }
+  try {
+    const p = win.loadFile(path.join(__dirname, 'crash.html'), { query: { log: logDir() } });
+    if (p && typeof p.catch === 'function') p.catch(() => {});
+  } catch (e) { log('error', 'load crash.html failed: ' + e.message); }
 }
 
 function handleRendererCrash() {
@@ -258,6 +341,7 @@ function handleRendererCrash() {
   const now = Date.now();
   crashTimes = crashTimes.filter(t => now - t <= CRASH_WINDOW_MS);
   crashTimes.push(now);
+  saveCrashState();
   const attempts = crashTimes.length;
   if (attempts <= CRASH_MAX_RELOADS) {
     recoveredPending = { attempts, ts: now };
@@ -270,14 +354,8 @@ function handleRendererCrash() {
     }, 500);
     return;
   }
-  crashFallback = true;
-  recoveredPending = null;
-  if (crashReloadTimer) { clearTimeout(crashReloadTimer); crashReloadTimer = null; }
   log('error', '渲染进程 10 分钟内异常退出 ' + attempts + ' 次（阈值 ' + CRASH_MAX_RELOADS + '），停止自动重启并加载崩溃提示页');
-  try {
-    const p = win.loadFile(path.join(__dirname, 'crash.html'));
-    if (p && typeof p.catch === 'function') p.catch(() => {});
-  } catch (e) { log('error', 'load crash.html failed: ' + e.message); }
+  loadCrashPage();
 }
 
 /* ---------------- 构建信息（打包读 VERSION.txt，开发模式现算） ----------------
@@ -361,9 +439,9 @@ function readContentInfo() {
   try {
     const raw = fs.readFileSync(path.join(DATA_DIR, 'manifest.json'), 'utf8');
     const m = JSON.parse(raw);
-    if (m && typeof m === 'object' && m.schemaVersion === 1 && Array.isArray(m.stations)) {
+    if (m && typeof m === 'object' && (m.schemaVersion === 1 || m.schemaVersion === 2) && Array.isArray(m.stations)) {
       info.manifestOk = true;
-      info.schemaVersion = 1;
+      info.schemaVersion = m.schemaVersion;
       info.stations = m.stations.map(s => ({ code: String((s && s.code) || ''), complete: !!(s && s.complete) }));
       info.missing = info.stations.filter(s => !s.complete).map(s => s.code);
     } else if (m && m.schemaVersion != null) {
@@ -418,9 +496,10 @@ ipcMain.on('app:report-error', (event, payload) => {
 
 function createWindow() {
   resetCrashState();
-  win = new BrowserWindow({
-    width: 1480,
-    height: 920,
+  const saved = loadWindowState();
+  const winOpts = {
+    width: saved ? saved.width : 1480,
+    height: saved ? saved.height : 920,
     minWidth: 1180,
     minHeight: 720,
     show: false,
@@ -432,22 +511,34 @@ function createWindow() {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
       nodeIntegration: false,
+      sandbox: true,
       spellcheck: false,
       backgroundThrottling: true,
       // 三维查看器用 <webview> 承载：独立 renderer 进程，切站重建不阻塞地图主线程
       webviewTag: true
     }
-  });
+  };
+  if (saved && saved.x != null && saved.y != null) { winOpts.x = saved.x; winOpts.y = saved.y; }
+  win = new BrowserWindow(winOpts);
 
   const wc = win.webContents;
 
   win.once('ready-to-show', () => {
     log('info', 'ready-to-show');
+    if (saved && saved.maximized) { try { win.maximize(); } catch (e) {} }
     win.show();
   });
 
+  let boundsTimer = null;
+  const scheduleSaveBounds = () => {
+    if (boundsTimer) clearTimeout(boundsTimer);
+    boundsTimer = setTimeout(() => { boundsTimer = null; saveWindowState(); }, 400);
+  };
+  win.on('resize', scheduleSaveBounds);
+  win.on('move', scheduleSaveBounds);
   win.on('maximize', () => { if (win) win.webContents.send('win:maximized', true); });
   win.on('unmaximize', () => { if (win) win.webContents.send('win:maximized', false); });
+  win.on('close', () => { if (boundsTimer) { clearTimeout(boundsTimer); boundsTimer = null; } saveWindowState(); });
   win.on('closed', () => {
     log('info', 'window closed');
     if (crashReloadTimer) { clearTimeout(crashReloadTimer); crashReloadTimer = null; }
@@ -455,12 +546,17 @@ function createWindow() {
   });
   win.on('unresponsive', () => log('warn', 'unresponsive'));
 
-  // 加载失败：记录后忽略 -3（取消），主框架失败重试一次加载
+  // 加载失败：记录后忽略 -3（取消），主框架失败重试一次，二次失败加载崩溃提示页
   let failRetried = false;
   wc.on('did-fail-load', (_e, code, desc, url, isMainFrame) => {
     if (code === -3) return;
     log('warn', 'did-fail-load code=' + code + ' desc=' + desc + ' url=' + url + ' main=' + isMainFrame);
-    if (isMainFrame === false || failRetried) return;
+    if (isMainFrame === false) return;
+    if (failRetried) {
+      log('error', 'did-fail-load 二次失败，加载崩溃提示页');
+      loadCrashPage();
+      return;
+    }
     failRetried = true;
     setTimeout(() => {
       if (!win || win.isDestroyed() || crashFallback) return;
@@ -482,6 +578,7 @@ function createWindow() {
       // 用户从崩溃提示页手动点「重试」成功回来：重置自动恢复预算
       crashFallback = false;
       crashTimes = [];
+      saveCrashState();
       log('info', 'manual retry from crash page: crash budget reset');
     }
     if (recoveredPending) {
@@ -500,9 +597,9 @@ function createWindow() {
     handleRendererCrash();
   });
 
-  // 外部链接一律交给系统浏览器；页面内导航白名单在 web-contents-created 统一处理
+  // 新窗口请求一律拒绝并记录（离线监控台不需要外部浏览器/子窗口）
   wc.setWindowOpenHandler(({ url }) => {
-    if (/^https?:/i.test(url)) shell.openExternal(url);
+    log('warn', '[security] 拦截新窗口请求：' + String(url || '').slice(0, 200));
     return { action: 'deny' };
   });
 
@@ -511,14 +608,15 @@ function createWindow() {
 }
 
 /* ---------------- 窗口控制 ---------------- */
-ipcMain.handle('win:minimize', () => { if (win) win.minimize(); });
-ipcMain.handle('win:maximize', () => {
+ipcMain.handle('win:minimize', (event) => { if (!isTrustedSender(event)) return; if (win) win.minimize(); });
+ipcMain.handle('win:maximize', (event) => {
+  if (!isTrustedSender(event)) return false;
   if (!win) return false;
   if (win.isMaximized()) win.unmaximize(); else win.maximize();
   return win.isMaximized();
 });
-ipcMain.handle('win:close', () => { if (win) win.close(); });
-ipcMain.handle('win:isMaximized', () => !!(win && win.isMaximized()));
+ipcMain.handle('win:close', (event) => { if (!isTrustedSender(event)) return; if (win) win.close(); });
+ipcMain.handle('win:isMaximized', (event) => isTrustedSender(event) ? !!(win && win.isMaximized()) : false);
 
 /* ---------------- 设备链路（IPC 参数校验 + 调用方校验） ---------------- */
 function clampNum(v, min, max, dflt) {
@@ -562,7 +660,11 @@ ipcMain.handle('device:connect', (event, raw) => {
   if (v.error) return { ok: false, error: v.error };
   return link.connect(v.cfg);
 });
-ipcMain.handle('device:disconnect', () => { link.disconnect(); return { ok: true }; });
+ipcMain.handle('device:disconnect', (event) => {
+  if (!isTrustedSender(event)) return { ok: false, error: '非法调用' };
+  link.disconnect();
+  return { ok: true };
+});
 ipcMain.handle('device:send', (event, payload) => {
   if (!isTrustedSender(event)) return { ok: false, error: '非法调用' };
   if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return { ok: false, error: '非法参数' };
@@ -576,9 +678,12 @@ ipcMain.handle('device:send', (event, payload) => {
   const timeoutMs = clampNum(payload.timeoutMs, 200, 60000, 2000);
   return link.send({ data, protocol, timeoutMs });
 });
-ipcMain.handle('device:getState', () => link.getState());
-ipcMain.handle('app:version', () => app.getVersion());
-ipcMain.handle('app:dataDir', () => DATA_DIR);
+ipcMain.handle('device:getState', (event) => {
+  if (!isTrustedSender(event)) return { status: 'disconnected', mode: '', target: '', detail: '非法调用' };
+  return link.getState();
+});
+ipcMain.handle('app:version', (event) => isTrustedSender(event) ? app.getVersion() : '');
+ipcMain.handle('app:dataDir', (event) => isTrustedSender(event) ? DATA_DIR : '');
 
 /* ---------------- 应用信息（关于面板） ---------------- */
 ipcMain.handle('app:info', (event) => {
@@ -609,7 +714,23 @@ ipcMain.handle('app:info', (event) => {
 ipcMain.handle('app:export-diag', (event, payload) => {
   try {
     if (!isTrustedSender(event)) return { ok: false, error: '非法调用' };
-    const s = serializeDiag(payload);
+    let s = serializeDiag(payload);
+    if (s.ok) {
+      const enriched = Object.assign({}, payload, {
+        mainLogTail: readMainLogTail(48 * 1024),
+        process: {
+          pid: process.pid,
+          uptimeSec: Math.round(process.uptime()),
+          rssMB: Math.round(process.memoryUsage().rss / 1048576),
+          electron: process.versions.electron,
+          chrome: process.versions.chrome,
+          node: process.versions.node,
+          platform: process.platform
+        }
+      });
+      const s2 = serializeDiag(enriched);
+      if (s2.ok) s = s2;
+    }
     if (!s.ok) return { ok: false, error: s.error };
     const dir = logDir();
     if (!dir) return { ok: false, error: '日志目录不可用，无法写入诊断包' };
@@ -641,6 +762,7 @@ app.on('web-contents-created', (_e, contents) => {
       webPreferences.nodeIntegration = false;
       webPreferences.nodeIntegrationInSubFrames = false;
       webPreferences.contextIsolation = true;
+      webPreferences.sandbox = true;
       webPreferences.webSecurity = true;
       webPreferences.allowRunningInsecureContent = false;
       webPreferences.experimentalFeatures = false;
@@ -720,6 +842,19 @@ app.whenReady().then(() => {
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();
   });
+});
+
+app.on('child-process-gone', (_e, details) => {
+  try {
+    const d = details || {};
+    log('error', 'child-process-gone type=' + d.type + ' reason=' + d.reason + ' exitCode=' + d.exitCode);
+  } catch (e) {}
+});
+process.on('uncaughtException', (err) => {
+  try { log('error', 'uncaughtException: ' + (err && err.stack ? err.stack : String(err))); } catch (e) {}
+});
+process.on('unhandledRejection', (reason) => {
+  try { log('error', 'unhandledRejection: ' + (reason && reason.stack ? reason.stack : String(reason))); } catch (e) {}
 });
 
 app.on('window-all-closed', () => {

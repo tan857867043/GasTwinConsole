@@ -52,9 +52,10 @@ function makeFixture(scripts) {
   fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify({
     name: 'fixture', scripts: { smoke: 'electron .' }, build: { files: ['desktop/**/*'] }
   }, null, 2));
-  fs.writeFileSync(path.join(dir, 'index.html'), '<!doctype html><title>fixture</title>');
+  const csp = '<meta http-equiv="Content-Security-Policy" content="default-src \'self\'; script-src \'self\'; connect-src \'self\' gt-res:;">';
+  fs.writeFileSync(path.join(dir, 'index.html'), '<!doctype html><head>' + csp + '</head><title>fixture</title>');
   fs.writeFileSync(path.join(dir, '管道程序化建模工具.html'),
-    '<!doctype html><title>viewer</title>\n' + scripts.join('\n') + '\n');
+    '<!doctype html><head>' + csp + '</head><title>viewer</title>\n' + scripts.join('\n') + '\n');
   function run() {
     try {
       const out = execFileSync(process.execPath, [path.join(dir, 'tools', 'check_static.mjs')], {

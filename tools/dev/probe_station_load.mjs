@@ -5,6 +5,7 @@
 import { spawn } from 'child_process';
 import { createRequire } from 'module';
 import fs from 'fs';
+import os from 'os';
 import path from 'path';
 import { fileURLToPath } from 'url';
 
@@ -31,8 +32,10 @@ const report = { ok: false, rounds: ROUNDS, at: new Date().toISOString(), timeli
 
 function log(...a) { console.log(...a); }
 
+const PROFILE = fs.mkdtempSync(path.join(os.tmpdir(), 'pf-station-probe-'));
+
 try {
-  proc = spawn(electronPath, ['.', '--remote-debugging-port=' + PORT], { cwd: ROOT, env, stdio: 'ignore' });
+  proc = spawn(electronPath, ['.', '--remote-debugging-port=' + PORT, '--user-data-dir=' + PROFILE], { cwd: ROOT, env, stdio: 'ignore' });
   let tabs = null;
   for (let i = 0; i < 80; i++) {
     try { tabs = await (await fetch(`http://127.0.0.1:${PORT}/json`)).json(); if (tabs && tabs.some(t => t.type === 'page' && /index\.html/.test(t.url || ''))) break; } catch (e) {}
@@ -179,6 +182,7 @@ try {
   try { if (proc) proc.kill(); } catch (e) {}
   await sleep(600);
   try { fs.writeFileSync(OUT, JSON.stringify(report, null, 1)); } catch (e) {}
+  try { fs.rmSync(PROFILE, { recursive: true, force: true }); } catch (e) {}
   console.log('OUT ' + OUT);
   process.exit(report.errors.length ? 1 : 0);
 }

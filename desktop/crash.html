@@ -59,11 +59,17 @@
     <h1>页面异常退出</h1>
     <p>监控台页面在短时间内多次异常退出，已停止自动重启以避免循环。</p>
     <p>可点击下方按钮重试；若问题持续，请查看日志目录
-      <code>%APPDATA%\GasTwinConsole\logs\</code> 并联系维护人员。</p>
+      <code id="logPath">%APPDATA%\GasTwinConsole\logs\</code> 并联系维护人员。</p>
     <div class="actions">
       <a class="retry" href="../index.html">重试</a>
     </div>
     <p class="hint">点击重试将重新载入监控台首页并重置自动恢复计数。</p>
   </main>
+  <script>
+    try {
+      var p = new URLSearchParams(location.search).get('log');
+      if (p) document.getElementById('logPath').textContent = p;
+    } catch (e) {}
+  </script>
 </body>
 </html>

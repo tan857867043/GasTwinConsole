@@ -1,8 +1,8 @@
 <!DOCTYPE html>
 <html lang="zh-CN">
 <head>
-<!-- CSP：内联启动脚本按内容 sha256 白名单（改内联脚本必须重算 hash）；样式允许内联（启动界面关键 CSS + 大量 style 属性）；gt-res: 供查看器资源协议 -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-JHNraGuOulrY+XbA3Kdhic4QXMe5zwhXQ648HSovjAI='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: gt-res:; media-src 'self' blob:; font-src 'self' data:; connect-src 'self' gt-res: ws: wss: http: https:; worker-src 'self' blob:; frame-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<!-- CSP：内联启动脚本按内容 sha256 白名单（改内联脚本必须重算 hash）；样式允许内联（启动界面关键 CSS + 大量 style 属性）；gt-res: 供查看器资源协议；ws/wss 保留给网页端设备链路（已登记风险，桌面端走主进程 IPC） -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-JHNraGuOulrY+XbA3Kdhic4QXMe5zwhXQ648HSovjAI='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: gt-res:; media-src 'self' blob:; font-src 'self' data:; connect-src 'self' gt-res: ws: wss:; worker-src 'self' blob:; frame-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>川渝输气管网 · 数字孪生监控台</title>
@@ -37,7 +37,7 @@ html, body { margin: 0; background: #040e1f; }
 </style>
 <link rel="stylesheet" href="css/app.css">
 </head>
-<body>
+<body class="layout-confirm">
 
 <!-- ==================== 启动加载界面 ==================== -->
 <div id="bootScreen" role="status" aria-live="polite">
@@ -343,6 +343,7 @@ html, body { margin: 0; background: #040e1f; }
       <div class="stage-head">
         <i class="ph-ico"></i><span class="dock-title">三维模型</span>
         <span class="stage-tag">PIPE FORGE</span>
+        <span class="stage-demo" id="stageDemoBadge" hidden>演示模型</span>
       </div>
       <span class="stage-coord" id="stageCoord">--</span>
       <div class="stage-wrap">

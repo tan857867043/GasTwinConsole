@@ -111,6 +111,10 @@
   renderer.setSize(app.clientWidth, app.clientHeight);
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = T.PCFSoftShadowMap;
+  // 静态站场阴影贴图按需重绘：场景/主题/全息可见性变化时由 pfShadowDirty() 置 needsUpdate
+  renderer.shadowMap.autoUpdate = false;
+  renderer.shadowMap.needsUpdate = true;
+  function pfShadowDirty() { try { renderer.shadowMap.needsUpdate = true; } catch (eSD) {} }
   if (T.ACESFilmicToneMapping) {
     renderer.toneMapping = T.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.04;   // === DAY-ENV-SYNC: 白昼曝光 ===
@@ -469,7 +473,7 @@
       );
     };
     // 每个材质的 shader.uniforms 都会被独立保存，这里必须让 onBeforeCompile 对每个材质执行一次
-    m.customProgramCacheKey = function () { return 'pfpbr:' + m.uuid; };
+    m.customProgramCacheKey = function () { return 'pfpbr'; };
     m.needsUpdate = true;
     return true;
   }
@@ -12950,10 +12954,12 @@
     switchTab('tabBuild');
     showProps();
     updateStats();
-    renderProjUI();
-    try { renderPubUI(); } catch (e) {}
-    try { pubInitDir(); } catch (e) {}
-    try { syncSiteCamUI(); } catch (e) {}
+    if (!VIEWER) {
+      try { renderProjUI(); } catch (ePRJ) {}
+      try { renderPubUI(); } catch (ePUB) {}
+      try { pubInitDir(); } catch (ePDI) {}
+      try { syncSiteCamUI(); } catch (eSCU) {}
+    }
     if (restoreMsg) hint(restoreMsg);
   }
 
@@ -13345,6 +13351,8 @@
     });
     var prevBg = scene.background, prevOverride = scene.overrideMaterial;
     var prevClear = renderer.getClearColor(new T.Color()), prevAlpha = renderer.getClearAlpha();
+    var smPending = renderer.shadowMap && renderer.shadowMap.needsUpdate;
+    if (renderer.shadowMap) renderer.shadowMap.needsUpdate = false;   // 法线预通道不得消费主场景的阴影重绘标记
     scene.background = null;
     scene.overrideMaterial = ao.normalMat;
     renderer.setClearColor(0x000000, 0);
@@ -13352,6 +13360,7 @@
     renderer.clear();
     renderer.render(scene, camera);
     renderer.setRenderTarget(null);
+    if (renderer.shadowMap && smPending) renderer.shadowMap.needsUpdate = true;
     renderer.setClearColor(prevClear, prevAlpha);
     scene.background = prevBg;
     scene.overrideMaterial = prevOverride;
@@ -13864,6 +13873,7 @@
       }
     }
     qShadowSize = sz;
+    try { renderer.shadowMap.needsUpdate = true; } catch (eSQ) {}
     return sz;
   }
   function applyQuality() {
@@ -14027,7 +14037,16 @@
     else if (nowT - envLastCapture > 2000 && cam.target.distanceTo(envLastPos) > 7) envMarkDirty();
     // 三维网格光场：贴着当前站场地面标高（groundY 随切站变化），高亮中心跟随观察目标
     if (deepBgG && deepBgG.visible) pfDeepGridSync();
-    postRender();
+    try { postRender(); } catch (ePR) {
+      try {
+        var errs = window.__pfErrors || (window.__pfErrors = []);
+        if (!errs.length || performance.now() - errs[errs.length - 1].t > 1000) {
+          errs.push({ t: Math.round(performance.now()), code: 'POST_RENDER', message: String((ePR && ePR.message) || ePR).slice(0, 300) });
+          if (errs.length > 50) errs.shift();
+          console.warn('postRender 异常', ePR);
+        }
+      } catch (ePR2) {}
+    }
     if (viewerIdle()) {
       pfIdleMode = true;
       if (loopRaf) { try { cancelAnimationFrame(loopRaf); } catch (eI0) {} loopRaf = 0; }
@@ -14048,6 +14067,15 @@
     pfDisposed = true;
     try { loopStop(); } catch (e0) {}
     try { cancelCamAnim(); } catch (e1) {}
+    try { cancelPreload(); } catch (ePL) {}
+    try { if (idleTimer) { clearTimeout(idleTimer); idleTimer = 0; } } catch (eIT) {}
+    try { if (glideCam && glideCam.raf) { cancelAnimationFrame(glideCam.raf); glideCam.raf = null; } } catch (eGL) {}
+    try { resWorkerReset(); } catch (eRW) {}
+    try {
+      Object.keys(stationCache).forEach(function (id) { disposeStationCache(stationCache[id]); delete stationCache[id]; });
+    } catch (eSC) {}
+    try { if (window.PF_STATION_ASSETS) window.PF_STATION_ASSETS = {}; } catch (ePS) {}
+    try { if (window.__pfDisposeViewer) window.__pfDisposeViewer(); } catch (eVD) {}
     function dropRT(rt) { if (rt && typeof rt.dispose === 'function') { try { rt.dispose(); } catch (e) {} } }
     try {
       dropRT(post.rtScene); dropRT(post.rtBright); dropRT(post.rtA); dropRT(post.rtB); dropRT(post.rtFX); dropRT(post.rtSSR);
@@ -14056,11 +14084,32 @@
       dropRT(envRT); dropRT(envPM); if (envPMGen && envPMGen.dispose) { try { envPMGen.dispose(); } catch (e) {} }
     } catch (e2) {}
     try { renderer.dispose(); } catch (e3) {}
+    try { if (renderer.forceContextLoss) renderer.forceContextLoss(); } catch (e4) {}
     return true;
   }
   PF.dispose = pfDispose;
   // 页面卸载（宿主销毁 webview / 导航离开）时释放一次；pagehide 不触发于普通编辑与截图导出
   try { window.addEventListener('pagehide', function () { try { pfDispose(); } catch (ePD) {} }); } catch (ePH) {}
+  // 全局未捕获错误收集（诊断用环形缓冲）：不再静默丢失，PF.getErrors() 可供验收与诊断包读取
+  try {
+    window.__pfErrors = window.__pfErrors || [];
+    window.addEventListener('error', function (ev) {
+      try {
+        var errs = window.__pfErrors;
+        errs.push({ t: Math.round(performance.now()), code: 'ERROR', message: String((ev && ev.message) || (ev && ev.error) || 'error').slice(0, 300), src: String((ev && ev.filename) || '').slice(0, 160), line: (ev && ev.lineno) || 0 });
+        if (errs.length > 50) errs.shift();
+      } catch (eER) {}
+    });
+    window.addEventListener('unhandledrejection', function (ev) {
+      try {
+        var errs = window.__pfErrors;
+        var r = ev && ev.reason;
+        errs.push({ t: Math.round(performance.now()), code: 'PROMISE', message: String((r && r.message) || r || 'rejection').slice(0, 300) });
+        if (errs.length > 50) errs.shift();
+      } catch (eUR) {}
+    });
+  } catch (eGE) {}
+  PF.getErrors = function () { return (window.__pfErrors || []).slice(); };
   boot();
 
   /* ---------------- 统一相机缓动引擎：缩放 / 视角切换 / 旋转惯性共用 ---------------- */
@@ -14415,6 +14464,7 @@
     pfHolo.mats = []; pfHolo.lut = null;
     pfHolo.on = false; pfHolo.shown = false; pfHolo.hasBg = false;
     window.__pfHolo = { on: false, phase: 'off' };
+    pfShadowDirty();
   }
   // 按顶点在扫描场 s = y + tx*(x-cx) + tz*(z-cz) 上的实际分布生成分位表：让「进度 → 扫描高度」
   // 按几何量均匀推进，低处密集处慢扫、高处稀疏处快扫，避免构件在极短时间内成片冒出来
@@ -14471,6 +14521,7 @@
     if (!VIEWER) return;
     try { loopSchedule(); } catch (e0) {}   // 全息生成依赖主循环逐帧推进：启动前确保 rAF 已恢复（暂停态由 loopPausedNow 拦截）
     pfHoloStop(true);
+    pfShadowDirty();
     var __h0 = performance.now(), __hPrep = 0, __hLut = 0, __hCompile = 0, __hSrcs = 0;
     // 时长分档（P0.5 / I-3）：热切短版 ≤0.8s、冷切完整版 ≤1.6s；全息是非阻塞装饰层，任意用户输入立即跳过（pfHoloSkip）
     pfHolo.doneSent = false;
@@ -15477,7 +15528,7 @@
   /* === RES-WORKER === 大资源包（.res：几十 MB gzip JSON + base64 FBX/贴图）在后台 Worker 里解压、JSON 解析、
      base64 解码，并把超大贴图降采样到 2048 以内再回传 ArrayBuffer（transfer 零拷贝）。主线程只等 Promise，
      不再被同步解包/贴图解码阻塞；贴图变小后 GPU 上传和显存占用也大幅下降。 */
-  var resWorker = null, resWorkerSeq = 0, resWorkerJobs = {};
+  var resWorker = null, resWorkerUrl = '', resWorkerSeq = 0, resWorkerJobs = {};
   function resWorkerSrc() {
     return [
       'var MAXTEX=2048;',
@@ -15495,6 +15546,7 @@
     if (typeof Worker !== 'function' || typeof Blob !== 'function' || typeof URL === 'undefined') return null;
     try {
       var url = URL.createObjectURL(new Blob([resWorkerSrc()], { type: 'text/javascript' }));
+      resWorkerUrl = url;
       var w = new Worker(url);
       w.onmessage = function (ev) {
         var d = ev.data || {};
@@ -15519,6 +15571,7 @@
       delete resWorkerJobs[k];
     });
     if (resWorker) { try { resWorker.terminate(); } catch (e) {} resWorker = null; }
+    if (resWorkerUrl) { try { URL.revokeObjectURL(resWorkerUrl); } catch (e) {} resWorkerUrl = ''; }
   }
   function decodeResInWorker(buf) {
     return new Promise(function (resolve, reject) {
@@ -15646,7 +15699,14 @@
         if (MeshoptDecoder && MeshoptDecoder.ready) pfGltfLoader.setMeshoptDecoder(MeshoptDecoder);
       }
       var gltf = await new Promise(function (res, rej) { pfGltfLoader.parse(ab, '', res, rej); });
-      if (abortFn && abortFn()) return 'abort';
+      if (abortFn && abortFn()) {
+        try {
+          var abRoot = gltf && gltf.scene;
+          if (abRoot && abRoot.traverse) abRoot.traverse(function (o) { if (o && o.userData) o.userData.ownMaterial = true; });
+          if (abRoot) disposeOwnedTree(abRoot);
+        } catch (eDA) {}
+        return 'abort';
+      }
       var root = gltf && gltf.scene;
       if (!root) return false;
       var rec = window.PF_STATIONS && window.PF_STATIONS[sid];
@@ -15655,6 +15715,8 @@
       root.traverse(function (o) {
         if (!o.isMesh) return;
         o.matrixAutoUpdate = false;   // P2 E-2：静态站场关闭逐帧矩阵更新
+        if (!o.userData) o.userData = {};
+        o.userData.ownMaterial = true;   // GLB 材质/贴图由该站独占，淘汰/中止时随站释放
         var mats = Array.isArray(o.material) ? o.material : [o.material];
         // 阴影：GLTFLoader 出来的 Mesh 默认 castShadow/receiveShadow 均为 false，只开 shadowMap 不会产生任何投影。
         // 透明类（玻璃/球罩：transparent 或 opacity<1）只接收不投射，避免透明面投出黑块。
@@ -15704,6 +15766,9 @@
         });
       } catch (eMT) { console.warn('[GLB] 材质微调同步失败', eMT); }
       modelsG.add(root);
+      pfShadowDirty();
+      // GLB 已完整承载外部模型，释放旧 .res 解码结果，避免常驻内存
+      try { if (window.PF_STATION_ASSETS) delete window.PF_STATION_ASSETS[sid]; } catch (eFA) {}
       window.__viewerSource = 'published-glb';
       window.__viewerUsingSaved = sid;
       window.__pfProfGlb = { file: name, bytes: ab.byteLength, ms: Math.round(performance.now() - t0),
@@ -15765,6 +15830,8 @@
             // A-4：新格式优先（schemaVersion=2），直接加载压缩 GLB；失败/缺失自动回退下面 .res 路径
             // __pfForceLegacyRes：资产导出脚本强制走旧 .res 原始场景，避免从成品 GLB 二次导出丢失材质微调/alphaTest。
             if (!window.__pfForceLegacyRes && rec.assets && rec.assets.schemaVersion >= 2) {
+              ST.sel = null; ST.drawPts = [];
+              clearMeasure(); clearGroup(checkG);
               var glbOk = await loadStationGLB(sid, rec.assets, abortFn);
               if (glbOk === 'abort') return 'abort';
               if (glbOk) return true;
@@ -15850,6 +15917,7 @@
      （深色背景/雾 + 冷暗布光 + 轮廓光 + 降饱和漆面 + 后处理）；__pfTheme('light') 切回。 */
   window.__pfTheme = function (mode) {
     try { loopSchedule(); } catch (eL) {}   // 主题切换需立即出图：确保主循环在跑（暂停/隐藏在 loopPausedNow 拦截）
+    pfShadowDirty();
     /* === REAL-DAY === 展示端写实自然光：复用白昼全套天空/阴影/PBR/IBL，仅把日光压成低角度傍晚，
        保留真实材质与自然阴影，整体亮度收敛以融入深蓝大屏 UI（不是科幻发光风）。 */
     if (mode === 'real') {
@@ -16099,7 +16167,20 @@
     };
     PF.cacheStats = function () {
       var info = renderer && renderer.info ? renderer.info : null;
+      var assetsBytes = 0;
+      try {
+        var a = window.PF_STATION_ASSETS || {};
+        Object.keys(a).forEach(function (k) {
+          var v = a[k]; if (!v) return;
+          if (v.fbx && v.fbx.byteLength) assetsBytes += v.fbx.byteLength;
+          if (Array.isArray(v.tex)) v.tex.forEach(function (t) { if (t && t.data && t.data.byteLength) assetsBytes += t.data.byteLength; });
+        });
+      } catch (eA) {}
+      var shadowPx = (typeof qShadowSize === 'number') ? qShadowSize : 0;
       return { count: Object.keys(stationCache).length, bytes: cacheBytesUsed(), budget: PF_CACHE_BUDGET, bytesBudget: PF_CACHE_BYTES,
+        assetsBytes: assetsBytes,
+        rtBytes: (post.enabled && post.w && post.h) ? post.w * post.h * 4 * 6 + (post.w >> 1) * (post.h >> 1) * 4 * 4 : 0,
+        shadowBytes: shadowPx * shadowPx * 2,
         geometries: info && info.memory ? info.memory.geometries : 0, textures: info && info.memory ? info.memory.textures : 0,
         calls: info && info.render ? info.render.calls : 0 };
     };
@@ -16369,6 +16450,7 @@
       world = c.w; modelsG = c.m;
       c.w.visible = true; c.m.visible = true;
       bindPFWorld();
+      pfShadowDirty();
     }
 
     /* 后台预热：仅在查看器暂停（地图页 / 后台）时进行，避免在用户观看三维时卡顿。
@@ -16386,6 +16468,14 @@
       preloadGen++;
       clearTimeout(preloadTimer); preloadTimer = 0;
     }
+    // pfDispose（顶层）在页面卸载时回调：释放站点缓存与后台解码器
+    window.__pfDisposeViewer = function () {
+      try { preloadGen++; if (preloadTimer) { clearTimeout(preloadTimer); preloadTimer = 0; } } catch (eV1) {}
+      try {
+        Object.keys(stationCache).forEach(function (id) { disposeStationCache(stationCache[id]); delete stationCache[id]; });
+      } catch (eV2) {}
+      try { if (typeof resWorkerReset === 'function') resWorkerReset(); } catch (eV3) {}
+    };
     function schedulePreload(delay) {
       if (!VIEWER) return;
       clearTimeout(preloadTimer);
@@ -16639,7 +16729,10 @@
       // 纯演示场景的站不再为一个必然 404 的资源包多打两次请求
       var needAssets = (function () {
         var rec0 = window.PF_STATIONS && window.PF_STATIONS[id];
-        return !!(rec0 && rec0.model && (rec0.model.models || []).length);
+        if (!(rec0 && rec0.model && (rec0.model.models || []).length)) return false;
+        // GLB 站（schemaVersion>=2）不再解码旧 .res 资源包，避免白耗一次性 10~40MB 的解码与内存
+        if (rec0.assets && rec0.assets.schemaVersion >= 2 && !window.__pfForceLegacyRes) return false;
+        return true;
       })();
       var p = Promise.all([
         ensureStationData(id).catch(function () { return false; }),
@@ -16662,6 +16755,7 @@
           window.__viewerSource = savedSrc; window.__viewerUsingSaved = savedUsing;
           window.__pfCurrentStation = savedCur;
           bindPFWorld();
+          pfShadowDirty();
         };
         // 预加载不再依赖 viewerPaused；仅当切站（gen 变化）或全息转场时中断
         var abort = function () { return gen !== preloadGen || pfHolo.on; };
@@ -16767,7 +16861,7 @@
               probeMs: 0, applyMs: Math.round(tb - ta), holoMs: Math.round(tc - tb),
               buildMs: Math.round(tb - ta + tc - tb), totalMs: Math.round(performance.now() - t0),
               prof: { holo: window.__pfProfHolo || null, warm: window.__pfProfWarm || null } };
-            pfReply({ type: 'pf-viewer-switched', id: id, cached: true });
+            pfReply({ type: 'pf-viewer-switched', id: id, cached: true, source: cached.source || '' });
             if (!pfHolo.on) {
               pfReply({ type: 'pf-holo-done', id: id });
               // 空场景未启动全息：直接进入 ready（advanceFinal 动作按缩短版时长推进相机）
@@ -16899,7 +16993,7 @@
                       probeMs: Math.round(t1 - t0), buildMs: Math.round(t2 - t1), totalMs: Math.round(performance.now() - t0),
                       prof: { saved: window.__pfProfSaved || null, glb: window.__pfProfGlb || null, fbx: window.__pfProfFbx || null, holo: window.__pfProfHolo || null,
                         warm: window.__pfProfWarm || null, decodes: (window.__pfProf && window.__pfProf.decodes) || [] } };
-                    pfReply({ type: 'pf-viewer-switched', id: id });
+                    pfReply({ type: 'pf-viewer-switched', id: id, source: loaded ? (window.__viewerSource || '') : 'demo' });
                     // 场景为空等情况下全息层未启动：立刻回执完成并推进相机（状态机 HOLO_DONE 迁移），避免上层加载层 HUD 干等
                     if (!pfHolo.on) {
                       pfReply({ type: 'pf-holo-done', id: id });

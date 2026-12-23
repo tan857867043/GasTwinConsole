@@ -112,7 +112,7 @@ test('超过 512KB 上限直接拒绝，不落盘', () => {
   assert.deepEqual(fs.readdirSync(path.join(USER_DATA, 'logs')), before);
 });
 
-test('正常导出：写入 userData/logs/diag-*.json，返回绝对路径且内容为美化 JSON', () => {
+test('正常导出：写入 userData/logs/diag-*.json，返回绝对路径且内容为美化 JSON（含主日志尾部与进程信息）', () => {
   const payload = { app: 'GasTwinConsole', link: { status: 'connected', mode: 'sim' }, logs: ['a', 'b'] };
   const r = handleExportDiag(makeEvent(TRUSTED_URL), payload);
   assert.equal(r.ok, true);
@@ -120,8 +120,11 @@ test('正常导出：写入 userData/logs/diag-*.json，返回绝对路径且内
   assert.equal(path.dirname(r.path), path.join(USER_DATA, 'logs'));
   assert.match(path.basename(r.path), /^diag-\d{8}-\d{6}(-\d+)?\.json$/);
   const text = fs.readFileSync(r.path, 'utf8');
-  assert.equal(text, JSON.stringify(payload, null, 2));
-  assert.deepEqual(JSON.parse(text), payload);
+  const parsed = JSON.parse(text);
+  for (const k of Object.keys(payload)) assert.deepEqual(parsed[k], payload[k], '请求字段应原样保留');
+  assert.equal(typeof parsed.mainLogTail, 'string', '诊断包应附带主日志尾部');
+  assert.equal(typeof parsed.process, 'object', '诊断包应附带进程信息');
+  assert.match(text, /\n  "app": "GasTwinConsole"/, '落盘应为美化 JSON');
   // 主日志记录了导出文件名/字节数，但不含 payload 内容
   const mainLog = fs.readdirSync(path.join(USER_DATA, 'logs')).find(f => /^main-\d{4}-\d{2}-\d{2}\.log$/.test(f));
   assert.ok(mainLog, '主日志文件应存在');

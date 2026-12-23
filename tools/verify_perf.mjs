@@ -16,6 +16,7 @@ import { ROOT, NODE, artifactsDir, runStep, writeJson } from './lib/harness.mjs'
 const args = process.argv.slice(2);
 const strict = args.includes('--strict');
 const skipRun = args.includes('--skip-run');
+const SKIP_RUN_MAX_AGE_MS = 15 * 60 * 1000;
 const OUT_DIR = artifactsDir('verify_perf');
 const PROBE_OUT = path.join(ROOT, 'artifacts', '_verify_perf.json');
 const STATIONS = 'zx,pj,wz';
@@ -28,6 +29,13 @@ if (!skipRun) {
   if (!r.ok) { console.log('[verify:perf] 探针执行失败'); console.log(String(r.out || '').split('\n').slice(-12).join('\n')); process.exit(1); }
 }
 if (!fs.existsSync(PROBE_OUT)) { console.log('[verify:perf] 缺少探针输出：' + PROBE_OUT); process.exit(1); }
+if (skipRun) {
+  const age = Date.now() - fs.statSync(PROBE_OUT).mtimeMs;
+  if (age > SKIP_RUN_MAX_AGE_MS) {
+    console.log('[verify:perf] 拒绝复用过期探针结果（已生成 ' + Math.round(age / 60000) + ' 分钟，上限 ' + (SKIP_RUN_MAX_AGE_MS / 60000) + ' 分钟）；请去掉 --skip-run 重跑');
+    process.exit(1);
+  }
+}
 const data = JSON.parse(fs.readFileSync(PROBE_OUT, 'utf8'));
 
 // 阈值表：gate 保护既有体验（含本机实测余量），strict 对齐重构计划 §3.1
@@ -35,7 +43,7 @@ const data = JSON.parse(fs.readFileSync(PROBE_OUT, 'utf8'));
 // 纯查看器内切站（已在详情页）预算仍为 ≤300ms，由 PF.getMachineState() 与探针分组校验。
 const BUDGET = strict
   ? { cold: { sceneMs: 3000, elapsedMs: 5000 }, hot: { sceneMs: 700, elapsedMs: 1600 } }
-  : { cold: { sceneMs: 11500, elapsedMs: 12500 }, hot: { sceneMs: 4500, elapsedMs: 7000 } };
+  : { cold: { sceneMs: 4500, elapsedMs: 6500 }, hot: { sceneMs: 1000, elapsedMs: 2000 } };
 
 const rows = [];
 let ok = true;
@@ -54,7 +62,11 @@ for (const st of (data.stations || [])) {
 }
 if (!rows.length) { console.log('[verify:perf] 探针输出为空'); ok = false; }
 
-const summary = { at: new Date().toISOString(), host: os.hostname(), mode: strict ? 'strict' : 'gate', ok, rows };
+const cpu = (os.cpus()[0] || {}).model || '';
+const summary = {
+  at: new Date().toISOString(), host: os.hostname(), platform: os.platform() + ' ' + os.release(),
+  cpu, memGB: Math.round(os.totalmem() / 1073741824), mode: strict ? 'strict' : 'gate', ok, rows
+};
 writeJson(path.join(OUT_DIR, 'result.json'), summary);
 console.log(`[verify:perf] ${ok ? 'ALL PASS' : 'FAILED'}（${strict ? 'strict 目标档' : 'gate 回归基线档'}）→ ${path.relative(ROOT, path.join(OUT_DIR, 'result.json'))}`);
 if (!strict && ok) {

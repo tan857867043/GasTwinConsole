@@ -34,7 +34,7 @@ if (!skipUnit && !only) {
 if (!only || only.includes('camera')) {
   const r = step('camera', NODE, ['tools/dev/probe_camera_seq.mjs', '--leak=1'], { timeout: 420000 });
   const out = String(r.out || '');
-  const pass = r.ok && /\[leak\] PASS/.test(out) && /\nOK\s*$/.test(out.trim() + '\nOK');
+  const pass = r.ok && /\[leak\] PASS/.test(out) && /(^|\n)OK\s*$/.test(out.trim());
   check('camera: 首帧机位属于目标站且 userMoved 不跨站继承', pass, pass ? '' : '探针未输出 [leak] PASS');
   console.log(`[${pass ? 'PASS' : 'FAIL'}] camera (${r.ms} ms)`);
 }
@@ -53,7 +53,7 @@ if (!only || only.includes('holo')) {
     const since = +m[2], holoOn = m[3] === 'true', prev = JSON.parse(m[5]);
     if (since >= 2600 && (holoOn || (prev.active && prev.target > 0))) { lateResidual = `${m[1]} +${since}ms holo=${m[3]}/${m[4]}`; break; }
   }
-  const pass = r.ok && /\nOK\s*$/.test(out.trim() + '\nOK') && !residualActive && !lateResidual;
+  const pass = r.ok && /(^|\n)OK\s*$/.test(out.trim()) && !residualActive && !lateResidual;
   check('holo: 骨架屏收起后无点云/全息残留', pass, pass ? '' : (residualActive ? '检测到 active=true 粒子残留' : (lateResidual ? ' grace 期后仍有残留：' + lateResidual : '探针未输出 OK')));
   console.log(`[${pass ? 'PASS' : 'FAIL'}] holo (${r.ms} ms)`);
 }

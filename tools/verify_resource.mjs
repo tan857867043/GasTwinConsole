@@ -69,8 +69,11 @@ async function main() {
   let ok = !!(first && last && tail.length >= STATIONS.length);
   const reasons = [];
   if (ok) {
-    if (last.geometries > first.geometries + 20) { ok = false; reasons.push(`geometries 增长 ${first.geometries}→${last.geometries}`); }
-    if (last.textures > first.textures + 10) { ok = false; reasons.push(`textures 增长 ${first.textures}→${last.textures}`); }
+    if (last.geometries > first.geometries + 2) { ok = false; reasons.push(`geometries 增长 ${first.geometries}→${last.geometries}`); }
+    if (last.textures > first.textures + 2) { ok = false; reasons.push(`textures 增长 ${first.textures}→${last.textures}`); }
+    if (typeof first.assetsBytes === 'number' && typeof last.assetsBytes === 'number' && last.assetsBytes > first.assetsBytes + 1024 * 1024) {
+      ok = false; reasons.push(`assetsBytes 增长 ${first.assetsBytes}→${last.assetsBytes}`);
+    }
     if (last.count > 6) { ok = false; reasons.push(`缓存站数超预算：${last.count}`); }
   } else reasons.push('采样不足');
   const out = { at: new Date().toISOString(), ok, reasons, samples };

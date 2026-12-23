@@ -90,22 +90,27 @@ for (const f of REQUIRED) {
   if (!fs.existsSync(path.join(ROOT, f))) fails.push(`缺少必需文件/目录 ${f}`);
 }
 fails.push(...checkViewerScriptOrder());
-/* CSP 内联脚本哈希校验：index.html 的 CSP 用 sha256 白名单放行内联启动脚本；
-   内联脚本一改而哈希忘更，会导致整段启动逻辑被 CSP 拦截（__dtApp 不存在、smoke/detail 全红）。 */
+/* CSP 内联脚本哈希校验：index.html 与查看器页的 CSP 用 sha256 白名单放行内联脚本；
+   内联脚本一改而哈希忘更，会导致整段启动逻辑被 CSP 拦截（__dtApp 不存在、smoke/detail 全红）。
+   同时禁止 connect-src 放行任意 http:/https:。 */
 function checkInlineCspHash() {
   const out = [];
-  try {
-    const html = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
-    const meta = /<meta[^>]+http-equiv=["']Content-Security-Policy["'][^>]*content="([^"]*)"/i.exec(html);
-    if (!meta) return [];   // 夹具/精简页面无 CSP meta 时跳过（真实 index.html 有）
-    const allow = Array.from(meta[1].matchAll(/sha256-([A-Za-z0-9+/=]+)/g), m => m[1]);
-    const re = /<script(?![^>]*\bsrc=)[^>]*>([\s\S]*?)<\/script>/g;
-    let m;
-    while ((m = re.exec(html))) {
-      const h = crypto.createHash('sha256').update(m[1], 'utf8').digest('base64');
-      if (!allow.includes(h)) out.push(`index.html 内联脚本 sha256(${h.slice(0, 12)}…) 未在 CSP 白名单中（CSP 会拦截该脚本）`);
-    }
-  } catch (e) { out.push('CSP 内联脚本哈希校验失败: ' + e.message); }
+  for (const file of ['index.html', VIEWER_HTML]) {
+    try {
+      const html = fs.readFileSync(path.join(ROOT, file), 'utf8');
+      const meta = /<meta[^>]+http-equiv=["']Content-Security-Policy["'][^>]*content="([^"]*)"/i.exec(html);
+      if (!meta) { out.push(`${file} 缺少 Content-Security-Policy meta`); continue; }
+      const allow = Array.from(meta[1].matchAll(/sha256-([A-Za-z0-9+/=]+)/g), m => m[1]);
+      const re = /<script(?![^>]*\bsrc=)[^>]*>([\s\S]*?)<\/script>/g;
+      let m;
+      while ((m = re.exec(html))) {
+        const h = crypto.createHash('sha256').update(m[1], 'utf8').digest('base64');
+        if (!allow.includes(h)) out.push(`${file} 内联脚本 sha256(${h.slice(0, 12)}…) 未在 CSP 白名单中（CSP 会拦截该脚本）`);
+      }
+      const conn = /connect-src([^;]*)/i.exec(meta[1]);
+      if (conn && /(^|\s)https?:/i.test(conn[1])) out.push(`${file} CSP connect-src 不应放行任意 http:/https:`);
+    } catch (e) { out.push(`${file} CSP 校验失败: ${e.message}`); }
+  }
   return out;
 }
 fails.push(...checkInlineCspHash());
