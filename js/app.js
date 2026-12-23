@@ -10,6 +10,11 @@
   /* ---------------- 宿主导航状态机（P0.1，js/state/map-nav.js） ----------------
      「地图总览 ↔ 站场详情」的 phase 与 epoch 由纯状态机唯一拥有：epoch 即 detailSeq，
      过期定时器/回执凭 epoch 失效；副作用（俯冲/打开详情/返回/清场）仍由入口函数按迁移结果执行。 */
+  // 底图瓦片调度核心（P0.2 / T-1，js/tiles/scheduler.js）：选层 / 可见集 / 父级垫底 / 预取 / 淘汰 / 并发队列
+  // 默认启用；?tileScheduler=0 回退到内联旧实现一版以便定位视觉回归。
+  var TILE_NS = (typeof window !== 'undefined' && window.DT_TILES) || null;
+  var TileSched = (TILE_NS && TILE_NS.TileScheduler) || null;
+  var tileSchedOn = !!(TileSched && !/[?&]tileScheduler=0/.test(location.search));
   var NAV_NS = (typeof window !== 'undefined' && window.DT_STATE) || null;
   var MapNav = NAV_NS ? NAV_NS.MapNav : null;
   var navMachine = MapNav ? MapNav.create() : null;
@@ -378,6 +383,20 @@
   var netDead = !netAllowed;
   setTimeout(checkOffline, 0);
   function evictTiles() {
+    if (tileSchedOn) {
+      // P0.2：淘汰决策交给纯调度核心 planEvict（失败条目独立限额 + 在线过期允许重试 + LRU 淘汰非 pinned）
+      var entries = [];
+      tiles.forEach(function (t, k) { entries.push({ key: k, fail: !!(t && t.fail), failT: (t && t.failT) || 0 }); });
+      var plan = TileSched.planEvict({ entries: entries, max: TILE_CACHE_MAX, failMax: FAIL_CACHE_MAX,
+        visKeys: visKeys, netDead: netDead, now: performance.now(), failRetryMs: 15000 });
+      for (var pi = 0; pi < plan.remove.length; pi++) {
+        var rk = plan.remove[pi];
+        var rt = tiles.get(rk);
+        if (rt && rt.fail) failCached--;
+        tiles.delete(rk);
+      }
+      return;
+    }
     // 1) 失败条目（离线缺图，永不重试）超限时先清，避免它们占满配额把正常瓦片挤出去
     if (failCached > FAIL_CACHE_MAX) {
       var itf = tiles.keys();
@@ -745,6 +764,9 @@
   // 影像层级随缩放切换：离线包已生成 z9~z12（tools/make_lowzoom_tiles.py），
   // 避免总览时把 z12 缩到 30px 显示、一屏要画三千块瓦片。
   function tileZoom() {
+    if (tileSchedOn) {
+      return TileSched.selectZoom({ zoom: view.zoom, tilted: tilted, tiltScale: tilted ? tiltMaxScale() : 1, diveZi: diveZi });
+    }
     if (diveZi) return diveZi;
     // z15 只在真正的站点特写尺度使用；倾斜补偿仅用于 z10~z12 选层。
     // 否则从站场拉回总览的途中（倾斜补偿把等效缩放抬高）会在 z15 层一次性请求数百张过渡瓦片，
@@ -797,27 +819,43 @@
           alpha = .96 * (t.t0 ? Math.min(1, (now - t.t0) / 180) : 1);
         }
         if (alpha < .96) {
-          // 当前层级未就绪/正在渐显：用已缓存的上级瓦片局部放大垫底
-          for (var k = 1; k <= 4; k++) {
-            var az = zi - k;
-            if (az < 3) break;
-            var f = 1 << k, an = 1 << az;
-            var ax = Math.floor(x / f), ay = Math.floor(y / f);
-            if (ay < 0 || ay >= an) continue;
-            var awx = ((ax % an) + an) % an;
-            var key = az + '/' + awx + '/' + ay;
-            // 只复用已缓存的上级瓦片；在这里 get() 会为每个屏幕格子创建
-            // 4 个父级 Image 请求，冷启动时瞬间发出上千个请求。
-            if (!tiles.has(key)) continue;
-            var at = tiles.get(key);
-            if (!at || !at.ok) continue;
-            // 刷新 LRU 顺序，避免正在补位的上级瓦片被淘汰
-            tiles.delete(key); tiles.set(key, at);
-            vk.add(key);
-            var sw = TILE / f;
-            ctx.globalAlpha = .96;
-            ctx.drawImage(at.img, (x - ax * f) * sw, (y - ay * f) * sw, sw, sw, dx, dy, dw, dw);
-            break;
+          if (tileSchedOn) {
+            // P0.2 best-available 父级垫底：纯函数只查已就绪祖先（不创建新请求）
+            var fb = TileSched.parentFallback({ zi: zi, x: x, y: y, maxUp: 4, hasCached: function (k) {
+              var at0 = tiles.get(k); return !!(at0 && at0.ok);
+            } });
+            if (fb) {
+              var at = tiles.get(fb.key);
+              // 刷新 LRU 顺序，避免正在补位的上级瓦片被淘汰
+              tiles.delete(fb.key); tiles.set(fb.key, at);
+              vk.add(fb.key);
+              var sw = TILE / fb.f;
+              ctx.globalAlpha = .96;
+              ctx.drawImage(at.img, fb.dx * sw, fb.dy * sw, sw, sw, dx, dy, dw, dw);
+            }
+          } else {
+            // 当前层级未就绪/正在渐显：用已缓存的上级瓦片局部放大垫底
+            for (var k = 1; k <= 4; k++) {
+              var az = zi - k;
+              if (az < 3) break;
+              var f = 1 << k, an = 1 << az;
+              var ax = Math.floor(x / f), ay = Math.floor(y / f);
+              if (ay < 0 || ay >= an) continue;
+              var awx = ((ax % an) + an) % an;
+              var key = az + '/' + awx + '/' + ay;
+              // 只复用已缓存的上级瓦片；在这里 get() 会为每个屏幕格子创建
+              // 4 个父级 Image 请求，冷启动时瞬间发出上千个请求。
+              if (!tiles.has(key)) continue;
+              var atp = tiles.get(key);
+              if (!atp || !atp.ok) continue;
+              // 刷新 LRU 顺序，避免正在补位的上级瓦片被淘汰
+              tiles.delete(key); tiles.set(key, atp);
+              vk.add(key);
+              var swp = TILE / f;
+              ctx.globalAlpha = .96;
+              ctx.drawImage(atp.img, (x - ax * f) * swp, (y - ay * f) * swp, swp, swp, dx, dy, dw, dw);
+              break;
+            }
           }
         }
         if (alpha > 0) {
@@ -857,6 +895,13 @@
     var cx = c.x / TILE, cy = c.y / TILE;
     var hw = Math.min(6, Math.ceil((W / s) / TILE / 2));
     var hh = Math.min(5, Math.ceil((H / s) / TILE / 2));
+    if (tileSchedOn) {
+      // P0.2：预取候选由纯调度核心生成（未就绪/未失败、按距离升序、上限 40），只查存在性不建请求
+      var cand = TileSched.prefetchCandidates({ zi: nz, cx: cx, cy: cy, hw: hw, hh: hh, tile: TILE, maxOut: 40,
+        isReadyOrFailed: function (k) { var t0 = tiles.get(k); return !!(t0 && (t0.ok || t0.fail)); } });
+      for (var ci = 0; ci < cand.length; ci++) pq.push(cand[ci]);
+      return;
+    }
     var n = 1 << nz, list = [];
     for (var dx = -hw; dx <= hw; dx++) {
       for (var dy = -hh; dy <= hh; dy++) {
