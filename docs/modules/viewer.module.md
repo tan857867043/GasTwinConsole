@@ -107,6 +107,28 @@
 - **停 rAF**：主循环改为 `loopSchedule/loopStop`（`loopPausedNow` 判定 `document.hidden` 或 `VIEWER && viewerPaused && !pfHolo.on`）。暂停时 `cancelAnimationFrame` 不空转、清 `qLast/qFrames/qTime`；恢复时机：`pf-viewer-resume`、`visibilitychange` 变可见、`__pfNextPaint`、`__pfTheme`、`__pfSetQuality`/`applyQuality`、`switchStation`、`pfShowStationPreview`、`pfHoloStart`。
 - **环境反射节流**：`loop` 内观察中心移动触发重拍的最短间隔从 800ms 提到 **2000ms**（`cam.target` 移动 > 7m 才标记脏）；`envMarkDirty()` / `envCaptureNow(true)`（主题/站点变化）保持即时。
 
+## GLB 资产契约（导出 / 加载）
+
+**导出（`PF.buildStationGLB`，`viewer/pf-app.js` 内 `buildStationGLB` / `getMat`）**
+
+- **色彩空间**：glTF 规范 `baseColorFactor` 为线性值；场景材质 `m.color` 已是渲染器直接使用的线性值（`libMat` 已 `convertSRGBToLinear`，程序化 / FBX 材质同处线性空间），导出端**不再做第二次 sRGB→线性转换**，直接写 `[col.r, col.g, col.b, alpha]`；`emissiveFactor` 同样直接写材质已有的线性 `emissive`。
+- **Alpha 契约**：`transparent || opacity < 1` → `alphaMode: 'BLEND'`；否则 `alphaTest > 0` → `alphaMode: 'MASK'` + `alphaCutoff = alphaTest`（夹到 0..1）；否则省略（规范默认 `OPAQUE`）。叶片等镂空贴片（`libLeafTex` 用 `clearRect` 留透明，透明区 RGB 为黑）必须走 `MASK`，漏掉会把透明区渲成黑块。`getMat` 的去重 key 含 `alphaMode` 与 `MASK` 的 `alphaTest`。
+- **几何属性**：`POSITION` / `NORMAL` / `TEXCOORD_0`；不写 `COLOR_0`（不导出 `vertexColors`）与 `TANGENT`。
+- **不在 GLB 契约内（导出器不写，展示端按运行时配置/材质微调补齐）**：灯光、阴影、环境贴图/IBL、渲染器色调映射与曝光（glTF 2.0 核心无灯光，本管线不使用 `KHR_lights_punctual`）；材质侧的 `envMapIntensity`、`__pfGrade` 明暗/饱和度、`emissiveIntensity`、`clearcoat` / `specularIntensity`、法线/凹凸强度、`flatShading` / `wireframe`、`vertexColors`、`occlusionMap` 等（只导出 `baseColorFactor` / `metallicFactor` / `roughnessFactor` / `baseColorTexture` / `normalTexture` / `alphaMode` / `alphaCutoff` / `emissiveFactor` / `emissiveTexture` / `doubleSided`）。
+- 体积 / 面数 / draw call / 贴图预算与 `.pkg.assets` 索引由离线管线与发布门禁校验（`tools/assets/convert_stations.mjs`、`tools/verify_release.mjs`，属 MOD-BUILD）。
+
+**加载（`loadStationGLB`，`.pkg.assets.schemaVersion >= 2` 路径）**
+
+- mesh：`castShadow = !anyTransparent`（任一材质 `transparent` 或 `opacity < 1` 的 mesh 只 `receiveShadow` 不投射，避免透明面投出黑块）；`receiveShadow = true`；`matrixAutoUpdate = false`；`map.anisotropy = min(8, maxAnisotropy)`。GLTFLoader 产出的 Mesh 默认 `castShadow/receiveShadow` 均为 `false`（three `Object3D` 默认值），不显式开启则只开 `shadowMap` 也不会有任何投影。
+- 材质：所有 `MeshStandardMaterial` 走 `pfAttachGrade(m)`（含 `pfAttachAO` 间接光 AO 与明暗/饱和度 shader 注入），与程序化 / FBX 路径同一套观感。
+- **材质微调同步**：读取 `.pkg` 的 `model.models[].mats`（key 为 `材质名#序号`），按去掉尾部 `#\d+` 的 base 名匹配 GLB 材质名，逐字段复用 `pfApplyTuneFields(m, tune)`（与 `fbxApplyMatTune` 同一字段语义：颜色/粗糙度/金属度/自发光/透明度/alphaTest/clearcoat/环境强度/平铺旋转/朝向/明暗饱和度等）；被 offline `gltf-transform` dedup/join 合并掉的 key 只计数不报错，统计写 `window.__pfProfGlb.matTune = {hit, miss, missKeys}`。
+- 回填并应用 `rec.ui`（`window.__pfSiteUi[sid]` + `applyViewerUI`，不含相机），与旧 `.res` 路径一致。
+
+**`window.__pfForceLegacyRes`（资产导出专用开关）**
+
+- `viewerLoadSaved` 中 `rec.assets.schemaVersion >= 2` 的分流条件加了 `!window.__pfForceLegacyRes`：置真时跳过 `loadStationGLB` 改走旧 `.res`/`.pkg` 路径，保证 `tools/assets/export_station_glb.mjs` 的源 GLB 从原始场景构建，而不是把成品 GLB（WebP / meshopt 量化 / 材质去重 / 默认值省略后）二次导出。**未设置时展示端行为不变**（默认仍优先 GLB）。
+- 导出脚本每站 `gotoStation` 前设置该标志，并在就绪快照断言 `forced === true`、导出报告 `source` 非 `published`/`local`（尤其 `published-glb`）时直接失败；`viewerLoadSaved` 不会清除该标志。
+
 ## 诊断钩子（`window.__pf*`）
 
 | 钩子 | 说明 |
@@ -181,3 +203,4 @@ node --test                               # 单测（本项目 T-02）
 | 2026-12-23 | 修复缓存切站残留点云粒子 | 命中缓存分支（showCached）此前从不调用 pfFadePreview/pfClearPreview：点击时目标站正在后台预构建（switchStation 先显示点云预览、构建完成走缓存分支）或上一次残留预览时，短版全息结束后点云仍停在 opacity=1 叠在实心场景上（表现为站场表面一层白色闪点粒子）。修复：showCached 在 pfHoloStart(true,…) 前调 pfFadePreview(true)（淡出速率 0.95→2.8/s，短版全息 ~1.6s 内淡完）；pfDisposePreview 复位 fadeRate 并清空 __pfPreviewShownFor；loopPausedNow 在点云淡出未结束时继续调度主循环（暂停态也能真正销毁）；新增回归探针 tools/dev/probe_holo_preview.mjs |
 | 2026-12-23 | 修复后续站点加载期初始相机串站 | `switchStation` 切到不同站时按站重置 `pfPreview.userMoved`/`pfView.userMoved`/`autoAdvance`，并在目标站预览包围盒就绪时立刻 `setCam(vp.overview)` + `pfSetOverviewState`。修复前：上一站用户手动调过镜头后，点击后台预构建中的下一站（`previewActiveForId=true`）跳过了 `doSwitch` 里的状态重置，点云预览与真实场景都沿用上一站机位且 `autoAdvance=false`，不再推进到本站配置视角；首站因无上一站状态而正常。新增回归探针 `tools/dev/probe_camera_seq.mjs`（`--leak=1` 自动复现并断言 PASS） |
 | 2026-12-23 | 重构 P0.1~P2(E-2/E-3)：切站状态机 `viewer/state/station-machine.js` + 宿主导航 `js/state/map-nav.js`（事件日志环形缓冲纳入诊断包）；全息分档（热 ≤0.8s / 冷 ≤1.6s）与任意输入跳过 `pfHoloSkip`；点云 400ms 阈值、热切限时预热 520ms；空闲按需降频渲染（600ms 保活/交互唤醒）；GLB 新格式运行时分流 `loadStationGLB`（r149 GLTFLoader + meshopt + WebP vendor 到 `viewer/vendor/`），`buildStationGLB`/`pubHealthCheck` 供编辑器与离线提取；`PF.cacheStats` 增 `renderer.info.memory`；`siteCam` 归一化与偏离回退；`Content/*.glb` 压缩后 PJ-03 5.99MB/29 draw、ZX-04 11.66MB/40 draw、WZ-05 8.32MB/77 draw；实测冷首帧 1.31~2.74s、热切 0.30~0.67s、资源曲线稳定；详见 `docs/重构计划_2026-12-23.md` §12 |
+| 2026-12-23 | 03b1228（F1）+ 资产重导 | GLB 材质/加载契约修复与文档化：`buildStationGLB.getMat` 去掉对已线性 `m.color` 的二次 `convertSRGBToLinear`（树冠/种植土 `baseColorFactor` 回到单次线性量级，如 `苏铁叶片 [0.023153, 0.084376, 0.029557]`）、`alphaTest>0 && !transparent` 导出 `alphaMode:'MASK'`+`alphaCutoff`（叶片 0.42，透明区不再渲成黑块）；`loadStationGLB` 补 `castShadow=!anyTransparent` / `receiveShadow=true`、`pfAttachGrade`（AO/明暗/饱和度）、按去 `#\d+` base 名回放 `.pkg` 材质微调（`__pfProfGlb.matTune`）、回填 `rec.ui`；`viewerLoadSaved` 增 `window.__pfForceLegacyRes` 导出专用开关；提取 `pfApplyTuneFields` 供 FBX 与 GLB 两条路径共用。配套资产链重导（`artifacts/glb_src` → `Content/*.glb`）：PJ-03 5.99MB/29 draw、ZX-04 11.69MB/41 draw（叶片 5 个 MASK + GLB 新增 1 张重复叶面贴图，来自第二组 `模型·绿化树` 贴图字节不同未去重）、WZ-05 8.32MB/77 draw，均 ≤15MB / ≤120 draw / ≤2K 贴图；`Content/*.pkg` 的 assets 段与 `manifest.json`（schemaVersion=2）一致（本行由 backend 补齐文档） |
