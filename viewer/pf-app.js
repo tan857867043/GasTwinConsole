@@ -21,6 +21,27 @@
   const T = THREE;
   const PI = Math.PI, D2R = PI / 180;
   const V3 = (x, y, z) => new T.Vector3(x, y, z);
+
+  /* ---------------- V-05 拆分：纯几何工厂来自 viewer/parts/*.js ----------------
+     这些 parts 由 管道程序化建模工具.html 在本文件之前同步加载，只做同名解构绑定，
+     因此下文所有调用点保持原样。parts 内不得访问本 IIFE 的内部状态（ST/MAT/VIEWER/DET/缓存）。
+     新增/删除 parts 导出时，同步改这里与 HTML 的 <script> 顺序。 */
+  const PF_PARTS = window.PF_PARTS || (window.PF_PARTS = {});
+  const {
+    tube, boxAt, p3, trs, textSprite, frameFor, densifyPath,
+    clipMeshSDF, clipBelowGround, paintMeshSDF, groundDivePts,
+    GROUND_CLEAR, GROUND_DIVE_DEG, GROUND_SLANT_DEG
+  } = PF_PARTS.geoBasic;
+  const { buildPath, samplePath, nearestOnPath, valveBodyRadius, plugBodyRadius } = PF_PARTS.geoPath;
+  const {
+    vesselVGeom, vesselVSurfacePoint, vesselVOutsideFactor, devYaw, devLocalP, devWorldP, devWorldD,
+    manualNozzleSpecV, vesselHGeom, vesselHSurfacePoint, vesselHOutsideFactor, manualNozzleSpecH,
+    vesselLabel, vesselHLabel, mkCapRedPlate, mkCapPlateTex, roundedPlateGeo
+  } = PF_PARTS.geoVessel;
+  const {
+    ladderClamp, ladderDims, ladderWarn, ladderParts, ladderBox, ladderBeam, ladderRound,
+    ladderFlight, ladderDeck, ladderRungs, ladderVertical
+  } = PF_PARTS.geoLadder;
   // 可视化只读模式：仅允许观察（旋转/缩放/平移），禁止选中、拖拽与编辑
   const VIEWER = document.body.classList.contains('viewer');
   // 手柄屏幕尺寸基准（像素）：箭头 84 / 中心方块 18 / 折点方块 26 / 轴头字母 13。
@@ -1266,31 +1287,9 @@
   snapMark.renderOrder = 12;
   overlay.add(snapMark);
 
-  /* ---------------- 几何辅助 ---------------- */
-  function tube(a, b, r, m, seg) {
-    const d = b.clone().sub(a), len = d.length();
-    if (len < 1e-4) return null;
-    const g = new T.CylinderGeometry(r, r, len, seg || 14, 1, false);
-    const mesh = new T.Mesh(g, m);
-    mesh.position.copy(a).add(b).multiplyScalar(0.5);
-    mesh.quaternion.setFromUnitVectors(V3(0, 1, 0), d.normalize());
-    mesh.castShadow = mesh.receiveShadow = true;
-    return mesh;
-  }
-  function boxAt(cx, cy, cz, sx, sy, sz, m, ry) {
-    const mesh = new T.Mesh(new T.BoxGeometry(sx, sy, sz), m);
-    mesh.position.set(cx, cy, cz);
-    if (ry) mesh.rotation.y = ry;
-    mesh.castShadow = mesh.receiveShadow = true;
-    return mesh;
-  }
-  // 统一把 [x,z] 或 [x,y,z] 转成三维
-  function p3(q, defY) {
-    if (!q) return V3(0, defY || 0, 0);
-    if (q.isVector3) return q.clone();   // 入地端头等内部调用直接传 Vector3
-    if (q.length >= 3) return V3(+q[0], +q[1], +q[2]);
-    return V3(+q[0], defY || 0, +q[1]);
-  }
+  /* V-05：几何辅助（tube / boxAt / p3 / trs / textSprite / frameFor / densifyPath）、
+     网格裁剪与刷漆（clipMeshSDF / clipBelowGround / paintMeshSDF）、入地中心线与常量（groundDivePts / GROUND_*）
+     已原样搬到 viewer/parts/geo-basic.js，下方同名标识符来自本文件顶部对这些 parts 的解构绑定。 */
 
   /* ---------------- 细节等级 / 通用小工具 ---------------- */
   const DET = () => ST.detail || 1;
@@ -1348,52 +1347,6 @@
     mesh.castShadow = mesh.receiveShadow = true;
     return mesh;
   }
-  const trs = (x, y, z) => new T.Matrix4().makeTranslation(x, y, z);
-  // 画布文字贴片（测量/标注用），尺寸随文字长度自适应
-  function textSprite(text, opt) {
-    const o = opt || {};
-    const fs = 44, pad = 20;
-    const c = document.createElement('canvas');
-    let g = c.getContext('2d');
-    g.font = `600 ${fs}px "Microsoft YaHei", sans-serif`;
-    const tw = Math.ceil(g.measureText(text).width);
-    c.width = tw + pad * 2; c.height = fs + pad * 2;
-    g = c.getContext('2d');
-    g.font = `600 ${fs}px "Microsoft YaHei", sans-serif`;
-    const r = 14;
-    g.beginPath();
-    g.moveTo(r, 0); g.lineTo(c.width - r, 0); g.quadraticCurveTo(c.width, 0, c.width, r);
-    g.lineTo(c.width, c.height - r); g.quadraticCurveTo(c.width, c.height, c.width - r, c.height);
-    g.lineTo(r, c.height); g.quadraticCurveTo(0, c.height, 0, c.height - r);
-    g.lineTo(0, r); g.quadraticCurveTo(0, 0, r, 0);
-    g.closePath();
-    g.fillStyle = o.bg || 'rgba(12,18,23,.86)';
-    g.fill();
-    g.strokeStyle = o.border || 'rgba(242,185,15,.55)';
-    g.lineWidth = 2; g.stroke();
-    g.fillStyle = o.color || '#EAF2FA';
-    g.textBaseline = 'middle'; g.textAlign = 'center';
-    g.fillText(text, c.width / 2, c.height / 2 + 2);
-    const tex = new T.CanvasTexture(c);
-    if (T.sRGBEncoding) tex.encoding = T.sRGBEncoding;
-    const sp = new T.Sprite(new T.SpriteMaterial({ map: tex, transparent: true, depthTest: false, depthWrite: false }));
-    sp.userData.ownMaterial = true;
-    const hh = o.worldH || 0.4;
-    sp.scale.set(hh * c.width / c.height, hh, 1);
-    sp.renderOrder = 11;
-    return sp;
-  }
-  // 以管道轴为局部 Y，取一个垂直于轴的方向作为“上”（阀门操作机构朝向）
-  function frameFor(tan) {
-    const axis = tan.clone().normalize();
-    let up = V3(0, 1, 0);
-    if (Math.abs(axis.dot(up)) > 0.9) up = V3(1, 0, 0);
-    up.addScaledVector(axis, -up.dot(axis));
-    if (up.lengthSq() < 1e-8) up = V3(0, 0, 1);
-    up.normalize();
-    const side = new T.Vector3().crossVectors(axis, up).normalize();
-    return { axis: axis, up: up, side: side };
-  }
   // 焊接焊缝环（管道与法兰/接管交界处）
   function weldRing(r, tube, matName) {
     const m = typeof matName === 'string' ? (MAT[matName] || MAT.steel) : (matName || MAT.steel);
@@ -1406,20 +1359,6 @@
   // 沿三维中心线扫掠出连续管身（平行传输标架），弯头处完全平滑无缝
   // 路径按最大间距加密。扫掠管的材质分段（入地护套的黑圈）是按路径点切的，
   // 原始折线两点之间若有 3 m 长直线而没加密，那 3 m 会连带整段变成黑色。
-  function densifyPath(pts, step) {
-    if (!pts || pts.length < 2 || !(step > 0)) return pts;
-    const out = [pts[0].clone ? pts[0].clone() : pts[0]];
-    for (let i = 1; i < pts.length; i++) {
-      const a = pts[i - 1], b = pts[i];
-      const d = Math.hypot(b.x - a.x, b.y - a.y, b.z - a.z);
-      const n = Math.max(1, Math.ceil(d / step));
-      for (let k = 1; k <= n; k++) {
-        const f = k / n;
-        out.push(V3(a.x + (b.x - a.x) * f, a.y + (b.y - a.y) * f, a.z + (b.z - a.z) * f));
-      }
-    }
-    return out;
-  }
 
   function tubeFromPath(pts, r, m, radial, caps, paint) {
     const n = pts.length;
@@ -1506,139 +1445,6 @@
     return mesh;
   }
 
-  // 沿「地面」裁剪管身几何：把交点附近地面以下的三角形裁掉（逐三角形 Sutherland-Hodgman）。
-  // 斜着插入地面的管段由此得到干净的斜切口 —— 不能用来「把顶点压到地面」，
-  // 那样会把整段斜插管压扁摊在地上，看着像管子末端被踩折了。
-  // 按有符号距离场裁剪网格：保留 sdf(x,y,z) ≥ 0 的部分（Sutherland-Hodgman，保留材质分组）
-  function clipMeshSDF(mesh, sdf) {
-    const geo = mesh.geometry;
-    const pos = geo.attributes.position, nor = geo.attributes.normal, uv = geo.attributes.uv;
-    const idx = geo.index ? geo.index.array : null;
-    const triN = Math.floor((idx ? idx.length : pos.count) / 3);
-    const groups = geo.groups && geo.groups.length ? geo.groups : [{ start: 0, count: triN * 3, materialIndex: 0 }];
-    const matAt = (k) => { for (const g of groups) if (k >= g.start && k < g.start + g.count) return g.materialIndex; return 0; };
-    const getV = (i) => {
-      const j = idx ? idx[i] : i;
-      return {
-        x: pos.getX(j), y: pos.getY(j), z: pos.getZ(j),
-        nx: nor.getX(j), ny: nor.getY(j), nz: nor.getZ(j),
-        u: uv ? uv.getX(j) : 0, v: uv ? uv.getY(j) : 0
-      };
-    };
-    const buckets = new Map();
-    const put = (mi, v) => {
-      let b = buckets.get(mi); if (!b) { b = { p: [], n: [], u: [] }; buckets.set(mi, b); }
-      for (const q of v) { b.p.push(q.x, q.y, q.z); b.n.push(q.nx, q.ny, q.nz); b.u.push(q.u, q.v); }
-    };
-    let cut = false;
-    for (let t = 0; t < triN; t++) {
-      const mi = matAt(t * 3);
-      const tri = [getV(t * 3), getV(t * 3 + 1), getV(t * 3 + 2)];
-      const sd = tri.map(q => sdf(q.x, q.y, q.z));
-      if (sd[0] >= 0 && sd[1] >= 0 && sd[2] >= 0) { put(mi, tri); continue; }
-      cut = true;
-      if (sd[0] < 0 && sd[1] < 0 && sd[2] < 0) continue;
-      const out = [];
-      for (let i = 0; i < 3; i++) {
-        const a = tri[i], b = tri[(i + 1) % 3], sa = sd[i], sb = sd[(i + 1) % 3];
-        if (sa >= 0) out.push(a);
-        if ((sa >= 0) !== (sb >= 0)) {
-          const f = sa / (sa - sb);
-          out.push({
-            x: a.x + (b.x - a.x) * f, y: a.y + (b.y - a.y) * f, z: a.z + (b.z - a.z) * f,
-            nx: a.nx + (b.nx - a.nx) * f, ny: a.ny + (b.ny - a.ny) * f, nz: a.nz + (b.nz - a.nz) * f,
-            u: a.u + (b.u - a.u) * f, v: a.v + (b.v - a.v) * f
-          });
-        }
-      }
-      for (let i = 1; i < out.length - 1; i++) put(mi, [out[0], out[i], out[i + 1]]);
-    }
-    if (!cut) return;
-    const keys = [...buckets.keys()].sort((a, b) => a - b);
-    let total = 0;
-    for (const k of keys) total += buckets.get(k).p.length / 3;
-    const P = new Float32Array(total * 3), N = new Float32Array(total * 3), U = new Float32Array(total * 2);
-    const ng = new T.BufferGeometry();
-    let off = 0, goff = 0;
-    for (const k of keys) {
-      const b = buckets.get(k), cnt = b.p.length / 3;
-      P.set(b.p, off * 3); N.set(b.n, off * 3); U.set(b.u, off * 2);
-      off += cnt;
-      if (cnt) { ng.addGroup(goff, cnt, k); goff += cnt; }
-    }
-    ng.setAttribute('position', new T.BufferAttribute(P, 3));
-    ng.setAttribute('normal', new T.BufferAttribute(N, 3));
-    ng.setAttribute('uv', new T.BufferAttribute(U, 2));
-    ng.userData.__keepUV = true;
-    ng.computeBoundingBox();
-    ng.computeBoundingSphere();
-    mesh.geometry.dispose();
-    mesh.geometry = ng;
-  }
-  // 按「地面」裁剪：保留 y ≥ floorAt(x,y,z) 的部分
-  function clipBelowGround(mesh, floorAt) {
-    clipMeshSDF(mesh, (x, y, z) => y - floorAt(x, y, z));
-  }
-
-  // 按有符号距离场给网格「刷漆」：sdf ≥ 0 的三角片归材质 1（黑护套），其余归材质 0。
-  // mesh.material 须为 [底色, 黑漆]；跨界面的三角片按插值切开，切口精确。
-  // 黑护套因此就是管壁本身，不再生成外套壳：不存在壳体与管壁错位、留缝或 z-fighting。
-  function paintMeshSDF(mesh, sdf) {
-    const geo = mesh.geometry;
-    const pos = geo.attributes.position, nor = geo.attributes.normal, uv = geo.attributes.uv;
-    const idx = geo.index ? geo.index.array : null;
-    const triN = Math.floor((idx ? idx.length : pos.count) / 3);
-    const getV = (i) => {
-      const j = idx ? idx[i] : i;
-      return {
-        x: pos.getX(j), y: pos.getY(j), z: pos.getZ(j),
-        nx: nor.getX(j), ny: nor.getY(j), nz: nor.getZ(j),
-        u: uv ? uv.getX(j) : 0, v: uv ? uv.getY(j) : 0
-      };
-    };
-    const buckets = [{ p: [], n: [], u: [] }, { p: [], n: [], u: [] }];
-    const put = (mi, v) => {
-      const b = buckets[mi];
-      for (const q of v) { b.p.push(q.x, q.y, q.z); b.n.push(q.nx, q.ny, q.nz); b.u.push(q.u, q.v); }
-    };
-    const lerpV = (a, b, f) => ({
-      x: a.x + (b.x - a.x) * f, y: a.y + (b.y - a.y) * f, z: a.z + (b.z - a.z) * f,
-      nx: a.nx + (b.nx - a.nx) * f, ny: a.ny + (b.ny - a.ny) * f, nz: a.nz + (b.nz - a.nz) * f,
-      u: a.u + (b.u - a.u) * f, v: a.v + (b.v - a.v) * f
-    });
-    for (let t = 0; t < triN; t++) {
-      const tri = [getV(t * 3), getV(t * 3 + 1), getV(t * 3 + 2)];
-      const sd = tri.map(q => sdf(q.x, q.y, q.z));
-      if (sd[0] >= 0 && sd[1] >= 0 && sd[2] >= 0) { put(1, tri); continue; }
-      if (sd[0] < 0 && sd[1] < 0 && sd[2] < 0) { put(0, tri); continue; }
-      const hi = [], lo = [];
-      for (let i = 0; i < 3; i++) {
-        const a = tri[i], b = tri[(i + 1) % 3], sa = sd[i], sb = sd[(i + 1) % 3];
-        (sa >= 0 ? hi : lo).push(a);
-        if ((sa >= 0) !== (sb >= 0)) { const c = lerpV(a, b, sa / (sa - sb)); hi.push(c); lo.push(c); }
-      }
-      for (let i = 1; i < hi.length - 1; i++) put(1, [hi[0], hi[i], hi[i + 1]]);
-      for (let i = 1; i < lo.length - 1; i++) put(0, [lo[0], lo[i], lo[i + 1]]);
-    }
-    const total = buckets[0].p.length / 3 + buckets[1].p.length / 3;
-    const P = new Float32Array(total * 3), N = new Float32Array(total * 3), U = new Float32Array(total * 2);
-    const ng = new T.BufferGeometry();
-    let off = 0, goff = 0;
-    for (let k = 0; k < 2; k++) {
-      const b = buckets[k], cnt = b.p.length / 3;
-      P.set(b.p, off * 3); N.set(b.n, off * 3); U.set(b.u, off * 2);
-      if (cnt) { ng.addGroup(goff, cnt, k); goff += cnt; }
-      off += cnt;
-    }
-    ng.setAttribute('position', new T.BufferAttribute(P, 3));
-    ng.setAttribute('normal', new T.BufferAttribute(N, 3));
-    ng.setAttribute('uv', new T.BufferAttribute(U, 2));
-    ng.userData.__keepUV = true;
-    ng.computeBoundingBox();
-    ng.computeBoundingSphere();
-    mesh.geometry.dispose();
-    mesh.geometry = ng;
-  }
 
   /* ---------------- 管道端头：平口 / 圆润封头（贴地时管身自动入地） ---------------- */
   function flatCapMesh(q, r, m, outward) {
@@ -1661,10 +1467,6 @@
   /* ---------------- 入地：管端贴近地面时管道本身顺延下弯插入地面 ----------------
      不再往管口上拼「入地模型」：中心线自己延长，管身是一次连续扫掠，
      管轴与地面真实相交处套一圈黑色护套，斜着入地也是对的。 */
-  const GROUND_CLEAR = 0.30;             // 管底离地间隙 ≤ 该值即自动入地（m）
-  const GROUND_DIVE_DEG = 34;            // 水平管下弯入地的倾角下限（与水平面夹角，越小越平缓）
-  const GROUND_SLANT_DEG = 30;           // 管端自身下倾 ≥ 该角度才顺原方向直插（斜插管）；缓坡 12°~30° 仍走弯头下扎：
-                                         // 太低角直插时管轴切地面是极扁的椭圆，看着像管被削尖变形
   // 地面高度：默认从管端向场景表面打一条向下的射线，命中哪层地面就用哪层
   // （多层平台、坡地、局部抬高都成立），没命中（空场景/落在平台外）才退回手填的默认地面标高
   const groundRay = new T.Raycaster();
@@ -1705,66 +1507,6 @@
     return y;
   }
 
-  // 从管端沿自身走向生成入地中心线：圆弧下弯 + 直段穿到地面以下
-  function groundDivePts(p0, out0, r, gy) {
-    const up = V3(0, 1, 0);
-    const d0 = out0.clone().normalize();
-    const depth = Math.max(0.30, r * 1.5);                 // 地下延伸深度（短一截就够：底图不写深度，埋深了会露出长黑杆）
-    const hl = Math.hypot(d0.x, d0.z);
-    if (hl < 1e-4) return [p0.clone(), V3(p0.x, gy - depth, p0.z)];   // 竖直管端直接向下
-    const h = V3(d0.x / hl, 0, d0.z / hl);                 // 管端水平走向
-    const alpha = Math.atan2(-d0.y, hl);                   // 当前下倾角（上仰为负）
-    const clear = Math.max(0, p0.y - gy);                  // 管轴离地面高度
-    // 「斜着入地」：管端自己已经明显向下倾斜（≥ GROUND_SLANT_DEG），
-    // 就顺着原来的倾斜方向直接插进地里 —— 现场斜插管就是这个样子。
-    // 以前这里一律用弯头把管道拧成 90° 竖直下扎，等于把斜坡管硬掰直，不合理。
-    if (alpha >= GROUND_SLANT_DEG * D2R) {
-      // 稍微多探一点（lip）保证中心线确实穿过地面：护套染色和地面截平都靠交点定位
-      const lip = Math.min(r * 0.5, 0.08);
-      const L = Math.max(0.04, (p0.y - gy + lip) / Math.max(0.1, -d0.y));
-      const M = Math.max(1, Math.ceil(L / 0.25));
-      const pts = [p0.clone()];
-      for (let i = 1; i <= M; i++) pts.push(p0.clone().addScaledVector(d0, L * i / M));
-      return pts;
-    }
-    /* 入地角 / 弯曲半径的取值顺序（这是正常入地好不好看的关键）：
-       目标形态 —— 弯头基本在地面以上做完，落到地面时管轴已接近竖直，直接插进土里。
-       ① 先要 90°（直角下弯），弯头半径 Rb 由可用净高反算：Rb = clear / (cosα - cos90°)；
-       ② Rb 不能小到不像弯头（下限 minR），到底还塞不下就把角度放缓到刚好贴地；
-       ③ 角度绝不低于 34°（GROUND_DIVE_DEG）—— 旧实现用 acos 反解、clear≈0 时角度被拉到 0，
-          直段变成贴着地面横跑六七米的管子，看着就是「没入地」。 */
-    const Rb0 = Math.max(0.55, r * 3.0);                    // 常规弯曲半径（越大过渡越缓）
-    const minR = Math.max(0.34, r * 1.5);                   // 弯曲半径下限（小于它就不像弯头了）
-    const T_MAX = 90 * D2R, T_MIN = GROUND_DIVE_DEG * D2R;
-    let theta = T_MAX, Rb = Rb0;
-    const drop = (th, rad) => rad * (Math.cos(alpha) - Math.cos(th));   // 弯头垂直落差
-    if (drop(theta, Rb) > clear * 0.92) {                   // ① 缩半径，先尽量保住直角
-      Rb = Math.max(minR, clear * 0.92 / Math.max(0.2, Math.cos(alpha) - Math.cos(theta)));
-    }
-    if (drop(theta, Rb) > clear * 0.92) {                   // ② 半径到底了：角度放缓到刚好贴地
-      const c = Math.cos(alpha) - clear * 0.92 / Rb;
-      theta = Math.acos(Math.max(-0.999, Math.min(1, c)));
-    }
-    theta = Math.min(T_MAX, Math.max(alpha, theta, T_MIN));  // ③ 不低于 34°，也不回头小于管端自身倾角
-    const pts = [p0.clone()];
-    if (theta > alpha + 1e-3) {
-      // 圆弧中心在管端下方，保证起点切线就是管端走向
-      const u = h.clone().multiplyScalar(-Math.sin(alpha)).addScaledVector(up, -Math.cos(alpha));
-      const cen = p0.clone().addScaledVector(u, Rb);
-      const N = Math.max(5, Math.ceil((theta - alpha) / (5 * D2R)));   // 每 5° 一点，弯头不显棱
-      for (let i = 1; i <= N; i++) {
-        const f = alpha + (theta - alpha) * i / N;
-        pts.push(cen.clone().addScaledVector(h, Rb * Math.sin(f)).addScaledVector(up, Rb * Math.cos(f)));
-      }
-    }
-    // 直段：沿入地角插入地下；角度有下限，长度就不会被 0.12 的分母拉到十几米
-    const dt = h.clone().multiplyScalar(Math.cos(theta)).addScaledVector(up, -Math.sin(theta));
-    const cur = pts[pts.length - 1];
-    const L = Math.min(14, Math.max(0.25, (cur.y - gy + depth) / Math.max(0.2, -dt.y)));
-    const M = Math.max(2, Math.ceil(L / 0.2));
-    for (let i = 1; i <= M; i++) pts.push(cur.clone().addScaledVector(dt, L * i / M));
-    return pts;
-  }
 
   // 管轴穿越地面的位置（入地点）：只用来给管身染色，不再额外生成护套网格
   function groundCrossings(pts, gyHint) {
@@ -2149,97 +1891,8 @@
     return g;
   }
 
-  /* ---------------- 折线 → 三维圆弧路径 ---------------- */
-  function buildPath(raw, dn, bendK, defY) {
-    if (!raw || raw.length < 2) return null;
-    const src = [];
-    raw.forEach(q => {
-      const v = p3(q, defY);
-      if (!src.length || src[src.length - 1].distanceToSquared(v) > 1e-8) src.push(v);
-    });
-    if (src.length < 2) return null;
-    const R = Math.max(0.25, dn * (bendK || 1.6));
-    const out = [], joints = [];
-    let L = 0;
-    const push = v => {
-      const l = out[out.length - 1];
-      if (l && l.distanceToSquared(v) < 1e-8) return;
-      if (l) L += l.distanceTo(v);
-      out.push(v.clone());
-    };
-    push(src[0]);
-    const qArc = new T.Quaternion();
-    for (let i = 1; i < src.length - 1; i++) {
-      const a = src[i - 1], b = src[i], c = src[i + 1];
-      const l1 = a.distanceTo(b), l2 = b.distanceTo(c);
-      if (l1 < 0.05 || l2 < 0.05) { push(b); continue; }
-      const u1 = new T.Vector3().subVectors(a, b).divideScalar(l1);
-      const u2 = new T.Vector3().subVectors(c, b).divideScalar(l2);
-      const dot = Math.max(-1, Math.min(1, u1.dot(u2)));
-      if (dot > 0.9995) { push(b); continue; }
-      const rr = Math.min(R, l1 * 0.46, l2 * 0.46);
-      const theta = Math.acos(dot);
-      const rad = Math.max(0.05, rr * Math.tan(theta / 2));
-      const t1 = b.clone().addScaledVector(u1, rr);
-      const t2 = b.clone().addScaledVector(u2, rr);
-      const n1 = u2.clone().addScaledVector(u1, -dot);
-      if (n1.lengthSq() < 1e-8) { push(b); continue; }
-      n1.normalize();
-      const cen = t1.clone().addScaledVector(n1, rad);
-      const v1 = t1.clone().sub(cen), v2 = t2.clone().sub(cen);
-      const ang = Math.acos(Math.max(-1, Math.min(1, v1.clone().normalize().dot(v2.clone().normalize()))));
-      const axis = new T.Vector3().crossVectors(v1, v2);
-      if (axis.lengthSq() < 1e-10) { push(b); continue; }
-      axis.normalize();
-      push(t1); joints.push(L);
-      const N = Math.max(6, Math.round(ang / D2R / 5));
-      for (let k = 1; k <= N; k++) {
-        qArc.setFromAxisAngle(axis, ang * k / N);
-        push(cen.clone().add(v1.clone().applyQuaternion(qArc)));
-      }
-      joints.push(L);
-    }
-    push(src[src.length - 1]);
-    const cum = [0];
-    let acc = 0;
-    for (let i = 1; i < out.length; i++) {
-      acc += out[i].distanceTo(out[i - 1]);
-      cum.push(acc);
-    }
-    return { pts: out, cum: cum, total: acc, joints: joints };
-  }
-  function samplePath(pl, s) {
-    s = Math.max(0, Math.min(pl.total - 1e-6, s));
-    let i = 1;
-    while (i < pl.cum.length - 1 && pl.cum[i] < s) i++;
-    const a = pl.pts[i - 1], b = pl.pts[i];
-    const t = (s - pl.cum[i - 1]) / Math.max(1e-6, pl.cum[i] - pl.cum[i - 1]);
-    return {
-      p: new T.Vector3().lerpVectors(a, b, t),
-      tan: new T.Vector3().subVectors(b, a).normalize()
-    };
-  }
-
-  // 点到管中心线的最近点（含管身中段），用于管中接支管/三通
-  function nearestOnPath(pl, p, maxD) {
-    let best = null, bd = maxD;
-    const pts = pl.pts;
-    for (let i = 0; i < pts.length - 1; i++) {
-      const a = pts[i], b = pts[i + 1];
-      const ab = new T.Vector3().subVectors(b, a);
-      const L2 = ab.lengthSq();
-      if (L2 < 1e-10) continue;
-      let t = new T.Vector3().subVectors(p, a).dot(ab) / L2;
-      t = Math.max(0, Math.min(1, t));
-      const q = a.clone().addScaledVector(ab, t);
-      const d = q.distanceTo(p);
-      if (d < bd) {
-        bd = d;
-        best = { q: q, tan: ab.normalize(), s: (pl.cum[i] || 0) + Math.sqrt(L2) * t, d: d };
-      }
-    }
-    return best;
-  }
+  /* V-05：折线→三维圆弧路径 / 路径采样 / 最近点 / 阀体半径与母线（buildPath / samplePath / nearestOnPath /
+     valveBodyRadius / plugBodyRadius）已原样搬到 viewer/parts/geo-path.js。 */
 
   /* ---------------- 阀门：按现场照片的铸造法兰阀体建模 ---------------- */
   // 现场手轮：扁钢轮缘 + 五根辐条 + 轮毂；默认轮面在 XY 平面（轮轴 Z）
@@ -2281,15 +1934,6 @@
     return wg;
   }
 
-  // 阀体外圆半径：支墩按此托住阀体下缘，而不是托在管底
-  function valveBodyRadius(dn, kind) {
-    const r = dn / 2;
-    // 蜗轮球阀：照片按管外径归一后，筒身半径约 1.65r、法兰半径约 1.72r。
-    // 旧值 1.42r 会让阀体明显细于法兰，整机看起来短而小气。
-    if (kind === 'plug') return r * 1.64;
-    const k = kind === 'slurry' ? 0.62 : kind === 'globe' ? 0.46 : kind === 'butterfly' ? 0.30 : 0.34;
-    return r + Math.max(0.048, r * k);
-  }
 
   // 沿局部 +Y 伸出的一圈圆头螺柱（分体法兰、阀盖法兰用，现场是圆头螺母）
   function domeStudRing(circR, n, studR, studLen, m, y0) {
@@ -2411,27 +2055,6 @@
     return gm;
   }
 
-  // 蜗轮球阀阀体母线（半径随轴向位置 y 的分布），阀体建模、焊缝/圆牌定位、审计脚本共用。
-  // 参考图（黄体蓝箱）：中腔是一段等径直筒，通径几乎和法兰盘一样粗；只在贴盘的一小段
-  // 先留一圈短直颈（给阀侧螺母让位），再用圆弧肩收到盘面。旧版中段鼓包、两端收到 0.81r，
-  // 侧面看像束腰的橄榄，和参考图"直筒+圆肩"不符。
-  function plugBodyRadius(r, rB, L) {
-    const h = L / 2;
-    const rEnd = r * 1.18;          // 盘面处收口半径（必须小于螺母圈内缘 1.245r）
-    const rMid = r * 1.22;          // 短直颈顶端
-    const neck = r * 0.32;          // 贴盘直颈长度（≈ 阀侧螺母外露高度 0.36r，刚好错开）
-    const sh = r * 0.34;            // 圆肩轴向长度
-    return function (y) {
-      const t = h - Math.abs(y);    // 离端面的距离
-      if (t <= 0) return rEnd;
-      if (t < neck) return rEnd + (rMid - rEnd) * (t / neck);
-      if (t < neck + sh) {
-        const u = (t - neck) / sh, s = u * u * (3 - 2 * u);
-        return rMid + (rB - rMid) * s;
-      }
-      return rB;
-    };
-  }
 
   function plugBarrel(r, L, rB, m) {
     const rAt = plugBodyRadius(r, rB, L);
@@ -3300,76 +2923,14 @@
     });
     return best;
   }
-  /* 立式筒体几何参数（接管定位共用） */
-  function vesselVGeom(d) {
-    const r = (d.dn || 0.7) / 2, h = d.h || 2.2;
-    const baseH = d.baseH == null ? Math.max(0.62, h * 0.20) : Math.max(0.15, Math.min(2.0, +d.baseH));
-    const skirtH = baseH, cy = skirtH + h / 2, headH = r * 0.52;
-    return { r: r, h: h, skirtH: skirtH, cy: cy, headH: headH,
-      bodyBot: cy - h / 2, bodyTop: cy + h / 2,
-      topY: cy + h / 2 + headH, bottomY: cy - h / 2 - headH };
-  }
-  // 管端落在罐体表面：沿“封头中心/筒体轴线 → 管端”的方向，投到罐体表面
-  function vesselVSurfacePoint(d, G, q) {
-    const dx = q.x - d.x, dz = q.z - d.z;
-    const rho = Math.hypot(dx, dz);
-    if (q.y >= G.bodyTop) {
-      const dy = q.y - G.bodyTop;
-      const f = rho * rho / (G.r * G.r) + dy * dy / (G.headH * G.headH);
-      if (f < 1e-8) return V3(d.x, G.topY, d.z);
-      const t = 1 / Math.sqrt(f);
-      return V3(d.x + dx * t, G.bodyTop + dy * t, d.z + dz * t);
-    }
-    if (q.y <= G.bodyBot) {
-      const dy = q.y - G.bodyBot;
-      const f = rho * rho / (G.r * G.r) + dy * dy / (G.headH * G.headH);
-      if (f < 1e-8) return V3(d.x, G.bottomY, d.z);
-      const t = 1 / Math.sqrt(f);
-      return V3(d.x + dx * t, G.bodyBot + dy * t, d.z + dz * t);
-    }
-    if (rho < 1e-6) return V3(d.x, Math.max(G.bodyBot, Math.min(G.bodyTop, q.y)), d.z + G.r);
-    const ux = dx / rho, uz = dz / rho;
-    return V3(d.x + ux * G.r, Math.max(G.bodyBot, Math.min(G.bodyTop, q.y)), d.z + uz * G.r);
-  }
-  // 管端是否在罐体表面或外侧（避免把已经插进罐体内部的管端再生成外凸接管）
-  function vesselVOutsideFactor(d, G, q) {
-    const dx = q.x - d.x, dz = q.z - d.z, rho = Math.hypot(dx, dz);
-    if (q.y >= G.bodyTop) {
-      const dy = (q.y - G.bodyTop) / G.headH;
-      return Math.sqrt(rho * rho / (G.r * G.r) + dy * dy);
-    }
-    if (q.y <= G.bodyBot) {
-      const dy = (q.y - G.bodyBot) / G.headH;
-      return Math.sqrt(rho * rho / (G.r * G.r) + dy * dy);
-    }
-    return rho / G.r;
-  }
+  /* V-05：罐体/设备几何定位（vesselVGeom / vesselVSurfacePoint / vesselVOutsideFactor / devYaw / devLocalP /
+     devWorldP / devWorldD / manualNozzleSpecV / vesselHGeom / vesselHSurfacePoint / vesselHOutsideFactor /
+     manualNozzleSpecH / vesselLabel / vesselHLabel）已原样搬到 viewer/parts/geo-vessel.js。 */
   /* ===== 设备朝向（d.rot，单位度）=====
      设备几何按世界坐标烘焙（每个构件直接写绝对位置），所以旋转只在最外层绕设备中心
      (d.x,d.z) 绕 Y 轴做。管端判定必须把世界点换到"设备未旋转"的坐标系里，
      而接管登记（DEV_NOZ）又要换回世界坐标，否则管道对接会认错位置。 */
   let NOZ_DEV = null;                                   // 当前正在建 mesh 的设备（nozzle 登记时用）
-  function devYaw(d) { return (+d.rot || 0) * D2R; }
-  function devLocalP(d, p) {                            // 世界 → 设备未旋转坐标系（绕中心反向转）
-    const a = devYaw(d);
-    if (!a) return p;
-    const ca = Math.cos(a), sa = Math.sin(a);
-    const dx = p.x - d.x, dz = p.z - d.z;
-    return V3(d.x + dx * ca - dz * sa, p.y, d.z + dx * sa + dz * ca);
-  }
-  function devWorldP(d, p) {                            // 设备未旋转坐标系 → 世界
-    const a = devYaw(d);
-    if (!a) return p;
-    const ca = Math.cos(a), sa = Math.sin(a);
-    const dx = p.x - d.x, dz = p.z - d.z;
-    return V3(d.x + dx * ca + dz * sa, p.y, d.z - dx * sa + dz * ca);
-  }
-  function devWorldD(d, v) {                            // 方向向量随设备转（不平移）
-    const a = devYaw(d);
-    if (!a) return v;
-    const ca = Math.cos(a), sa = Math.sin(a);
-    return V3(v.x * ca + v.z * sa, v.y, -v.x * sa + v.z * ca);
-  }
 
   // 管道插到立罐罐体：按管端位置自动生成一道同径接管
   function autoNozzlesForVessel(d) {
@@ -3398,73 +2959,7 @@
     // 同一个位置只保留一道接管
     return out.filter((a, i) => out.findIndex(b => b.p.distanceTo(a.p) < 0.18) === i);
   }
-  // 手动接管（立式）：顶部 / 侧向（方位角 + 高度百分比）/ 底部，位置和口径独立可控
-  function manualNozzleSpecV(d, nz) {
-    if (!d || d.kind !== 'vesselV') return null;
-    const G = vesselVGeom(d);
-    const mode = nz.mode || 'side';
-    let root, dir;
-    if (mode === 'top') {
-      root = V3(d.x, G.topY - 0.005, d.z); dir = V3(0, 1, 0);
-    } else if (mode === 'bottom') {
-      root = V3(d.x, G.bottomY + 0.005, d.z); dir = V3(0, -1, 0);
-    } else {
-      const ang = (+nz.ang || 0) * PI / 180;
-      const hy = Math.max(0.08, Math.min(0.92, nz.hy == null ? 0.5 : +nz.hy));
-      const yy = G.bodyBot + hy * (G.bodyTop - G.bodyBot);
-      root = V3(d.x + Math.cos(ang) * G.r * 0.97, yy, d.z + Math.sin(ang) * G.r * 0.97);
-      dir = V3(Math.cos(ang), 0, Math.sin(ang));
-    }
-    return { p: root, dir: dir, r: Math.max(0.02, Math.min(0.45, (+nz.dn || 0.1) / 2)),
-      len: Math.max(0.06, Math.min(0.8, +nz.len || 0.28)), pad: mode === 'side' };
-  }
 
-  /* ===== 卧式筒体几何参数（沿 X 轴横躺，接管定位共用）=====
-     筒身：x ∈ [d.x - len/2, d.x + len/2]，轴线在 (y=cy, z=d.z)，半径 r；
-     两端椭球封头：封头根在 x=±len/2，沿轴向深度 headH，径向仍为 r。 */
-  function vesselHGeom(d) {
-    const r = (d.dn || 0.7) / 2, len = d.len || 2.6;
-    const cy = Math.max(0.95, r + 0.66), headH = r * 0.5;
-    return { r: r, len: len, cy: cy, headH: headH,
-      xL: d.x - len / 2, xR: d.x + len / 2,
-      tipL: d.x - len / 2 - headH, tipR: d.x + len / 2 + headH };
-  }
-  // 管端落在卧罐表面：按“筒身轴向段 / 两端封头”分别投影到椭球或圆柱面
-  function vesselHSurfacePoint(d, G, q) {
-    const dy = q.y - G.cy, dz = q.z - d.z;
-    const rho = Math.hypot(dy, dz);                 // 到筒体轴线的径向距离（yz 平面）
-    if (q.x >= G.xR) {                              // 右封头
-      const dx = q.x - G.xR;
-      const f = dx * dx / (G.headH * G.headH) + rho * rho / (G.r * G.r);
-      if (f < 1e-8) return V3(G.tipR, G.cy, d.z);
-      const t = 1 / Math.sqrt(f);
-      return V3(G.xR + dx * t, G.cy + dy * t, d.z + dz * t);
-    }
-    if (q.x <= G.xL) {                              // 左封头
-      const dx = q.x - G.xL;
-      const f = dx * dx / (G.headH * G.headH) + rho * rho / (G.r * G.r);
-      if (f < 1e-8) return V3(G.tipL, G.cy, d.z);
-      const t = 1 / Math.sqrt(f);
-      return V3(G.xL + dx * t, G.cy + dy * t, d.z + dz * t);
-    }
-    // 筒身圆柱段：径向投到 r，轴向保持管端 x
-    if (rho < 1e-6) return V3(q.x, G.cy, d.z + G.r);
-    const uy = dy / rho, uz = dz / rho;
-    return V3(q.x, G.cy + uy * G.r, d.z + uz * G.r);
-  }
-  // 管端是否在卧罐表面或外侧（避免把已插进罐内的管端反向生成外凸接管）
-  function vesselHOutsideFactor(d, G, q) {
-    const dy = q.y - G.cy, dz = q.z - d.z, rho = Math.hypot(dy, dz);
-    if (q.x >= G.xR) {
-      const dx = (q.x - G.xR) / G.headH;
-      return Math.sqrt(dx * dx + rho * rho / (G.r * G.r));
-    }
-    if (q.x <= G.xL) {
-      const dx = (q.x - G.xL) / G.headH;
-      return Math.sqrt(dx * dx + rho * rho / (G.r * G.r));
-    }
-    return rho / G.r;
-  }
   // 管道插到卧罐罐体：按管端位置自动生成一道同径接管（与立式同逻辑）
   function autoNozzlesForH(d) {
     if (d.kind !== 'vesselH') return [];
@@ -3489,83 +2984,6 @@
       });
     });
     return out.filter((a, i) => out.findIndex(b => b.p.distanceTo(a.p) < 0.18) === i);
-  }
-  // 手动接管（卧式）：顶部 / 侧向（绕 X 轴方位角 + 沿筒身长度百分比）/ 端部
-  // hy 此处表示沿筒身长度方向的位置百分比（0=左封头根，1=右封头根），与立式“高度%”语义不同但面板通用
-  function manualNozzleSpecH(d, nz) {
-    if (!d || d.kind !== 'vesselH') return null;
-    const G = vesselHGeom(d);
-    const mode = nz.mode || 'side';
-    const hy = Math.max(0.02, Math.min(0.98, nz.hy == null ? 0.5 : +nz.hy));
-    const ax = G.xL + hy * G.len;
-    let root, dir;
-    if (mode === 'top') {
-      root = V3(ax, G.cy + G.r - 0.005, d.z); dir = V3(0, 1, 0);
-    } else if (mode === 'bottom') {
-      root = V3(ax, G.cy - G.r + 0.005, d.z); dir = V3(0, -1, 0);
-    } else if (mode === 'end') {
-      root = V3(G.tipR - 0.005, G.cy, d.z); dir = V3(1, 0, 0);
-    } else {
-      // 侧向：绕 X 轴方位角，0°=+Z（朝前），90°=+Y（朝上）
-      const ang = (+nz.ang || 0) * PI / 180;
-      root = V3(ax, G.cy + Math.sin(ang) * G.r * 0.97, d.z + Math.cos(ang) * G.r * 0.97);
-      dir = V3(0, Math.sin(ang), Math.cos(ang));
-    }
-    return { p: root, dir: dir, r: Math.max(0.02, Math.min(0.45, (+nz.dn || 0.1) / 2)),
-      len: Math.max(0.06, Math.min(0.8, +nz.len || 0.28)), pad: mode === 'side' };
-  }
-  // 罐体铭牌：参考图是沿筒身竖排的黑色大字，用透明贴片贴在筒体外表面
-  function vesselLabel(g, d, G, r, cy) {
-    const txt = d.tag || 'F-1D844 × 22PN7.48MPa';
-    const c = document.createElement('canvas');
-    c.width = 256; c.height = 1024;
-    const ctx = c.getContext('2d');
-    ctx.clearRect(0, 0, c.width, c.height);
-    ctx.save();
-    ctx.translate(c.width / 2, c.height / 2);
-    ctx.rotate(PI / 2);
-    ctx.font = '700 66px "Microsoft YaHei", Arial, sans-serif';
-    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-    ctx.fillStyle = '#1B2024';
-    ctx.fillText(txt, 0, 0);
-    ctx.restore();
-    const tex = new T.CanvasTexture(c);
-    if (T.sRGBEncoding) tex.encoding = T.sRGBEncoding;
-    tex.needsUpdate = true;
-    const mat = new T.MeshStandardMaterial({ map: tex, transparent: true, depthWrite: false,
-      roughness: 0.78, metalness: 0, side: T.DoubleSide,
-      polygonOffset: true, polygonOffsetFactor: -2 });
-    mat.toneMapped = true;
-    const label = new T.Mesh(new T.PlaneGeometry(0.34, G.h * 0.76), mat);
-    const a = d.tagAngle == null ? 1.55 : +d.tagAngle;
-    label.position.set(d.x + Math.cos(a) * (r + 0.008), cy, d.z + Math.sin(a) * (r + 0.008));
-    label.rotation.y = PI / 2 - a;   // 平面法线朝外，贴在筒壁上
-    label.userData.ownMaterial = true;
-    g.add(label);
-  }
-  // 卧罐铭牌：横排黑字贴在筒身正前方侧面，用透明贴片（与立式共用 tag 字段）
-  function vesselHLabel(g, d, G) {
-    const txt = d.tag || '';
-    if (!txt) return;
-    const c = document.createElement('canvas');
-    c.width = 1024; c.height = 128;
-    const ctx = c.getContext('2d');
-    ctx.clearRect(0, 0, c.width, c.height);
-    ctx.font = '700 74px "Microsoft YaHei", Arial, sans-serif';
-    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-    ctx.fillStyle = '#1B2024';
-    ctx.fillText(txt, c.width / 2, c.height / 2);
-    const tex = new T.CanvasTexture(c);
-    if (T.sRGBEncoding) tex.encoding = T.sRGBEncoding;
-    tex.needsUpdate = true;
-    const mat = new T.MeshStandardMaterial({ map: tex, transparent: true, depthWrite: false,
-      roughness: 0.78, metalness: 0, side: T.DoubleSide,
-      polygonOffset: true, polygonOffsetFactor: -2 });
-    mat.toneMapped = true;
-    const label = new T.Mesh(new T.PlaneGeometry(Math.min(G.len * 0.62, 1.9), 0.24), mat);
-    label.position.set(d.x, G.cy - G.r * 0.34, d.z + G.r + 0.01);
-    label.userData.ownMaterial = true;
-    g.add(label);
   }
   // 快开盲板通用工具：轴向坐标 / 方位角映射 / 螺栓螺母 / 安全联锁板漆色
   function capKit(r, cy, z, xEnd, side) {
@@ -4239,49 +3657,7 @@
     const sDeg = 222, sR = r * 1.060;
     g.add(nutX(X(0.146), py(sDeg, sR), pz(sDeg, sR), Math.max(0.013, r * 0.028), Math.max(0.010, r * 0.020)));
   }
-  // 红色铭牌贴图（锁环式：红底白字，照片里为铆钉小铝牌刷红漆）
-  function mkCapRedPlate(title, sub) {
-    const c = document.createElement('canvas'); c.width = 320; c.height = 200;
-    const x2 = c.getContext('2d');
-    x2.fillStyle = '#C41E18'; x2.fillRect(0, 0, 320, 200);
-    x2.strokeStyle = '#C9433A'; x2.lineWidth = 8; x2.strokeRect(5, 5, 310, 190);
-    // 右侧禁止标志（白圈 + 斜杠）
-    x2.strokeStyle = '#F3EDE6'; x2.lineWidth = 11;
-    x2.beginPath(); x2.arc(262, 58, 30, 0, Math.PI * 2); x2.stroke();
-    x2.beginPath(); x2.moveTo(240, 36); x2.lineTo(284, 80); x2.stroke();
-    x2.fillStyle = '#F3EDE6'; x2.textAlign = 'center'; x2.textBaseline = 'middle';
-    x2.font = '700 42px "Microsoft YaHei",Arial';
-    x2.fillText(title.slice(0, 3), 118, 66);
-    x2.fillText(title.slice(3), 118, 118);
-    x2.font = '400 26px "Microsoft YaHei",Arial';
-    x2.fillText(sub, 150, 168);
-    const t = new T.CanvasTexture(c);
-    if (T.sRGBEncoding) t.encoding = T.sRGBEncoding;
-    t.anisotropy = 4; t.needsUpdate = true;
-    return t;
-  }
-  // 快开盲板铭牌贴图（两种型式共用）
-  function mkCapPlateTex(title, sub) {
-    const c = document.createElement('canvas'); c.width = 320; c.height = 220;
-    const x2 = c.getContext('2d');
-    x2.fillStyle = '#B9BDBC'; x2.fillRect(0, 0, 320, 220);
-    x2.strokeStyle = '#7E8483'; x2.lineWidth = 6; x2.strokeRect(4, 4, 312, 212);
-    x2.fillStyle = '#20262A'; x2.textAlign = 'center'; x2.textBaseline = 'middle';
-    x2.font = '700 34px "Microsoft YaHei",Arial';
-    x2.fillText(title, 160, 42);
-    x2.font = '400 19px "Microsoft YaHei",Arial';
-    x2.fillText(sub, 160, 82);
-    x2.fillStyle = '#3B4247'; x2.fillRect(40, 102, 240, 2);
-    x2.font = '400 17px "Microsoft YaHei",Arial';
-    x2.fillText('PN2.5MPa    设计温度 80℃', 160, 128);
-    x2.fillText('介质 天然气    2019-0612', 160, 158);
-    x2.font = '400 15px "Microsoft YaHei",Arial';
-    x2.fillText('沧州 · 石化设备', 160, 188);
-    const t = new T.CanvasTexture(c);
-    if (T.sRGBEncoding) t.encoding = T.sRGBEncoding;
-    t.anisotropy = 4; t.needsUpdate = true;
-    return t;
-  }
+  /* V-05：盲板铭牌贴图（mkCapRedPlate / mkCapPlateTex）与圆角板几何（roundedPlateGeo）已原样搬到 viewer/parts/geo-vessel.js。 */
   // 设备整机可抬高（d.y）：罐体几何按地面烘焙、group 再上移 d.y。
   // nozzle() 收到的是设备局部坐标，登记 DEV_NOZ 时要补回这个基准，否则管端对接判定会错位。
   let NOZ_BASE_Y = 0;
@@ -4326,26 +3702,6 @@
   }
 
   /* ---------------- 设备 ---------------- */
-  function roundedPlateGeo(w, d, thick, r) {
-    const hw = w / 2, hd = d / 2;
-    const sh = new T.Shape();
-    sh.moveTo(-hw + r, -hd);
-    sh.lineTo(hw - r, -hd);
-    sh.quadraticCurveTo(hw, -hd, hw, -hd + r);
-    sh.lineTo(hw, hd - r);
-    sh.quadraticCurveTo(hw, hd, hw - r, hd);
-    sh.lineTo(-hw + r, hd);
-    sh.quadraticCurveTo(-hw, hd, -hw, hd - r);
-    sh.lineTo(-hw, -hd + r);
-    sh.quadraticCurveTo(-hw, -hd, -hw + r, -hd);
-    sh.closePath();
-    const geo = new T.ExtrudeGeometry(sh, {
-      depth: thick, bevelEnabled: true, bevelSize: 0.006, bevelThickness: 0.003,
-      bevelSegments: 2, curveSegments: 12
-    });
-    geo.rotateX(-PI / 2);
-    return geo;
-  }
   /* ---------------- 程序化梯子 ---------------- */
   // 三种现场常见形式：平台踏步梯（两张参考图都是这一类）、圆踏棍斜梯、双跑折返梯。
   // 局部坐标：X=梯宽，Z=上梯方向，Y=高度；d.x/d.z 是梯脚中心，d.rot 控制偏航。
@@ -4504,317 +3860,9 @@
     return { frame: yl, tread: bar ? yl : (vert ? chk : ladderCheckerMat(0xE0A512, 0.56, 0.1, 12)), rail: yl,
       trim: nos, post: ladderGalvMat(), deck: vert ? chk : ladderGrateMat(0xB5BABE), nosing: nos };
   }
-  function ladderParts() { return { frame: [], tread: [], rail: [], trim: [], post: [], deck: [], nosing: [] }; }
-  function ladderBox(parts, key, x, y, z, sx, sy, sz, ry) {
-    const m = trs(x, y, z);
-    if (ry) m.multiply(new T.Matrix4().makeRotationY(ry));
-    parts[key].push({ geo: new T.BoxGeometry(sx, sy, sz), matrix: m });
-  }
-  function ladderBeam(parts, key, a, b, w, dep) {
-    const dir = b.clone().sub(a), L = dir.length();
-    if (L < 1e-4) return;
-    const q = new T.Quaternion().setFromUnitVectors(V3(0, 1, 0), dir.clone().normalize());
-    const m = new T.Matrix4().compose(a.clone().add(b).multiplyScalar(0.5), q, V3(1, 1, 1));
-    parts[key].push({ geo: new T.BoxGeometry(w, L, dep), matrix: m });
-  }
-  function ladderRound(parts, key, a, b, r, radial) {
-    const dir = b.clone().sub(a), L = dir.length();
-    if (L < 1e-4) return;
-    const q = new T.Quaternion().setFromUnitVectors(V3(0, 1, 0), dir.clone().normalize());
-    const m = new T.Matrix4().compose(a.clone().add(b).multiplyScalar(0.5), q, V3(1, 1, 1));
-    parts[key].push({ geo: new T.CylinderGeometry(r, r, L, radial || 8), matrix: m });
-  }
-  // 一段直跑：踏板 + 立板 + 两侧梯梁 + 支柱 + 可选斜扶手
-  function ladderFlight(parts, o) {
-    const count = Math.max(1, Math.round(o.count));
-    const rise = o.rise, tread = o.tread, w = o.w, dir = o.dir || 1;
-    const x0 = o.x0 || 0, z0 = o.z0 || 0, baseY = o.baseY || 0;
-    const zAt = k => z0 + dir * k * tread;
-    for (let i = 1; i <= count; i++) {
-      const yTop = baseY + i * rise, zc = zAt(i - 0.5);
-      ladderBox(parts, 'tread', x0, yTop - 0.018, zc, w, 0.036, tread * 0.92);
-      ladderBox(parts, 'frame', x0, baseY + (i - 0.5) * rise, zAt(i - 1) + dir * 0.011,
-        w, Math.max(0.02, rise - 0.012), 0.018);
-      // 踏板前缘防滑条（近黑橡胶条，参考图里的黑边）
-      ladderBox(parts, 'nosing', x0, yTop + 0.006, zAt(i - 1) + dir * tread * 0.15,
-        w * 0.9, 0.013, 0.032);
-    }
-    [-1, 1].forEach(s => {
-      const xx = x0 + s * (w / 2 + 0.012);
-      ladderBeam(parts, 'frame', V3(xx, baseY + 0.06, zAt(0) - dir * 0.07),
-        V3(xx, baseY + count * rise - 0.02, zAt(count) + dir * 0.07), 0.045, 0.075);
-    });
-    const postKs = [0, Math.floor(count / 2), count].filter((v, i, a) => a.indexOf(v) === i);
-    postKs.forEach(k => {
-      const yTop = baseY + k * rise;
-      if (yTop < 0.2) return;
-      [-1, 1].forEach(s => ladderBeam(parts, 'post',
-        V3(x0 + s * w / 2, 0.02, zAt(k)), V3(x0 + s * w / 2, yTop - 0.02, zAt(k)), 0.045, 0.045));
-    });
-    if (o.rail) {
-      [-1, 1].forEach(s => {
-        const xx = x0 + s * (w / 2 + 0.055);
-        const yA = Math.max(0.86, baseY + 0.9), zA = zAt(0) - dir * 0.12;
-        const yB = baseY + count * rise + 0.92, zB = zAt(count) + dir * 0.08;
-        ladderRound(parts, 'rail', V3(xx, yA, zA), V3(xx, yB, zB), 0.018, 8);
-        // 中横杆（参考图扶手为上下双横杆）
-        ladderRound(parts, 'rail', V3(xx, yA - 0.46, zA), V3(xx, yB - 0.46, zB), 0.016, 8);
-        const every = Math.max(1, Math.round(count / 4));
-        for (let k = 0; k <= count; k += every) {
-          const yb = baseY + k * rise, zb = zAt(k);
-          const t = (zb - zA) / (zB - zA);
-          const railY = yA + (yB - yA) * t;
-          if (railY > yb + 0.12) ladderRound(parts, 'rail', V3(xx, yb + 0.04, zb), V3(xx, railY, zb), 0.013, 6);
-        }
-      });
-    }
-  }
-  // 平台：踏板面 + 边框 + 支腿 + 可选三面护栏（靠梯口一侧留空）
-  // opt.beam：裙边下加灰色承重钢梁与柱脚底板（直爬梯平台用）；opt.noGuard：不画默认护栏（直爬梯自绘圆管护栏）
-  function ladderDeck(parts, x, z, w, depth, y, guard, grate, frontGap, opt) {
-    opt = opt || {};
-    const skirt = opt.skirt || 0.17;
-    // 平台面板：钢梯用镀锌格栅/花纹板，木梯用木板
-    ladderBox(parts, 'deck', x, y - 0.022, z, w, 0.042, depth);
-    if (grate) {
-      // 格栅：面层铺一排镀锌扁钢，俯视能看到缝
-      const ns = Math.max(3, Math.round(depth / 0.062));
-      for (let i = 0; i < ns; i++) {
-        const zz = z - depth / 2 + (i + 0.5) * (depth / ns);
-        ladderBox(parts, 'post', x, y + 0.004, zz, w - 0.03, 0.014, (depth / ns) * 0.55);
-      }
-    }
-    // 平台边框 + 黄色裙边（参考图里平台下沿的一圈黄边）
-    [-1, 1].forEach(s => {
-      ladderBox(parts, 'frame', x, y - skirt / 2, z + s * depth / 2, w + 0.03, skirt, 0.035);
-      ladderBox(parts, 'frame', x + s * w / 2, y - skirt / 2, z, 0.035, skirt, depth + 0.03);
-    });
-    const lip = opt.flush ? 0.012 : 0.03, lipH = opt.flush ? 0.03 : 0.06;
-    [-1, 1].forEach(s => {
-      ladderBox(parts, 'frame', x, y + lip, z + s * depth / 2, w, lipH, 0.035);
-      ladderBox(parts, 'frame', x + s * w / 2, y + lip, z, 0.035, lipH, depth);
-    });
-    // 裙边下的灰色承重梁（参考图黄裙边下露出的灰钢梁）
-    if (opt.beam) {
-      [-1, 1].forEach(s => ladderBox(parts, 'post', x, y - skirt - 0.04, z + s * (depth / 2 - 0.045), w - 0.02, 0.08, 0.06));
-      [-1, 1].forEach(s => ladderBox(parts, 'post', x + s * (w / 2 - 0.045), y - skirt - 0.04, z, 0.06, 0.08, depth - 0.02));
-    }
-    const leg = opt.leg || 0.05;
-    [-1, 1].forEach(sx => [-1, 1].forEach(sz => {
-      const px = x + sx * (w / 2 - leg / 2 - 0.015), pz = z + sz * (depth / 2 - leg / 2 - 0.015);
-      ladderBeam(parts, 'post', V3(px, 0.02, pz), V3(px, y - 0.02, pz), leg, leg);
-      if (opt.beam) ladderBox(parts, 'post', px, 0.012, pz, leg + 0.08, 0.024, leg + 0.08);
-    }));
-    if (!guard || opt.noGuard) return;
-    // 三面护栏（后侧 + 左右两侧，靠梯口一侧留空）：顶杆 + 中杆 + 踢脚板 + 转角立柱
-    const gh = 1.0, gm = 0.52, rr = 0.02;
-    const zBack = z + depth / 2, zFront = z - depth / 2;
-    const guardRun = (ax, az, bx, bz) => {
-      ladderRound(parts, 'rail', V3(ax, y + gh, az), V3(bx, y + gh, bz), rr, 8);
-      ladderRound(parts, 'rail', V3(ax, y + gm, az), V3(bx, y + gm, bz), rr * 0.9, 8);
-    };
-    guardRun(x - w / 2, zBack, x + w / 2, zBack);
-    ladderBox(parts, 'frame', x, y + 0.075, zBack, w, 0.13, 0.014);
-    [-1, 1].forEach(sx => {
-      const xx = x + sx * w / 2;
-      guardRun(xx, zFront, xx, zBack);
-      ladderBox(parts, 'frame', xx, y + 0.075, z, 0.014, 0.13, depth);
-    });
-    // 前侧：梯口两侧各补一段护栏（直爬梯平台比梯子宽，梯口两边围起来与参考图一致）
-    const fg = +frontGap || 0;
-    if (fg > 0.05 && w > fg + 0.08) {
-      [-1, 1].forEach(sx => {
-        const xa = x + sx * w / 2, xb = x + sx * fg / 2;
-        guardRun(xa, zFront, xb, zFront);
-        const len = Math.abs(xa - xb);
-        if (len > 0.05) ladderBox(parts, 'frame', (xa + xb) / 2, y + 0.075, zFront, len, 0.13, 0.014);
-      });
-    }
-    // 立柱：四角（梯口一侧两根立柱与梯顶扶手相接）
-    [-1, 1].forEach(sx => [-1, 1].forEach(sz => {
-      const px = x + sx * w / 2, pz = z + sz * depth / 2;
-      ladderRound(parts, 'rail', V3(px, y + 0.02, pz), V3(px, y + gh, pz), rr, 8);
-      parts.rail.push({ geo: new T.SphereGeometry(rr * 1.25, 8, 6), matrix: trs(px, y + gh, pz) });
-    }));
-  }
-  // 圆踏棍斜梯：双斜梁 + 等距踏棍，可选与斜梁平行的扶手（run 为水平投影长度）
-  function ladderRungs(parts, H, W, n, run, rail) {
-    run = Math.max(0.3, +run || 1.2);
-    [-1, 1].forEach(s => {
-      const x = s * W / 2;
-      ladderBeam(parts, 'frame', V3(x, 0.08, -0.12), V3(x, H + 0.08, run + 0.12), 0.062, 0.062);
-      ladderBox(parts, 'post', x, 0.03, -0.06, 0.15, 0.06, 0.22);
-      if (rail) {
-        const xr = x + s * 0.07;
-        ladderRound(parts, 'rail', V3(xr, 0.92, -0.18), V3(xr, H + 1.0, run + 0.18), 0.021, 8);
-      }
-    });
-    for (let i = 1; i <= n; i++) {
-      const y = 0.16 + (H - 0.16) * i / (n + 1);
-      const u = (y - 0.08) / H;
-      const z = -0.12 + (run + 0.12) * u;
-      ladderRound(parts, 'tread', V3(-W / 2, y, z), V3(W / 2, y, z), 0.019, 8);
-      if (rail && i % 3 === 0) {
-        const zh = -0.18 + (run + 0.36) * u, yh = 0.92 + (H + 0.08) * u;
-        [-1, 1].forEach(s => {
-          const x = s * W / 2, xr = x + s * 0.07;
-          ladderRound(parts, 'rail', V3(x, y + 0.02, z), V3(xr, yh, zh), 0.012, 6);
-        });
-      }
-    }
-  }
-  // 直爬梯（陡梯+平台，参考图1 / 图2 / 高清图）：
-  // 灰色斜梯梁（槽钢感）+ 灰花纹钢踏板（黄漆踢面）+ 两侧黄漆圆管双横杆扶手（顺梯斜上，顶端并入平台护栏）
-  // + 顶部平台（灰花纹板面 + 黄裙边 + 灰钢承重梁 + 加粗方管支腿 + 圆管双横杆护栏）。局部坐标：X=梯宽，Z=上梯方向。
-  // hide = { stair: 隐藏前梯（斜梁/踏步/扶手全隐藏）, side: 隐藏平台两侧护栏, tail: 隐藏平台尾端护栏, tailStair: 尾端也生成一组对向陡梯 }
-  function ladderVertical(parts, D, rail, guard, grate, hide) {
-    hide = hide || {};
-    const H = D.H, n = D.n, W = D.W, rise = D.rise, deckD = D.deckD, tread = D.tread;
-    const zF = D.run - tread, zB = zF + deckD, zDeckC = zF + deckD / 2;   // 平台前沿 zF / 后沿 zB
-    const PW = W + 0.5;                                     // 平台两侧各外挑 0.25m
-    const gh = 1.0, gm = 0.52, rr = 0.021, rc = 0.07, yT = H + gh, yM = H + gm;
-    const sx = W / 2 + 0.015, hxS = W / 2 + 0.075;          // 梯梁中心 / 梯口立柱（扶手）中心
-    const slope = rise / Math.max(0.03, tread);             // 梯段坡度（tan）
-    // 一组陡梯（斜梁 + 踏板/踢面 + 两侧扶手）；mz 把梯段局部 z 映射到世界 z（尾端梯步用镜像映射）
-    const buildStair = mz => {
-      // 1) 两根灰色斜梯梁 + 柱脚底板
-      [-1, 1].forEach(s => {
-        const x = s * sx;
-        ladderBeam(parts, 'post', V3(x, 0.03, mz(-0.04)), V3(x, H - 0.02, mz(zF - 0.02)), 0.05, 0.13);
-        ladderBox(parts, 'post', x, 0.016, mz(0), 0.14, 0.032, 0.22);
-      });
-      // 2) 踏板：灰花纹钢踏板 + 黄漆封闭踢面（最上一级即平台面）
-      for (let i = 1; i < n; i++) {
-        const y = i * rise, z0 = (i - 1) * tread;
-        ladderBox(parts, 'tread', 0, y - 0.018, mz(z0 + tread / 2 + 0.008), W, 0.036, tread + 0.016);
-        ladderBox(parts, 'frame', 0, y - rise / 2 - 0.004, mz(z0 + 0.012), W, Math.max(0.05, rise - 0.02), 0.024);
-      }
-      // 3) 两侧扶手：黄漆圆管，顺梯斜上（距踏步前缘线 1m），顶端在平台边达到护栏高度；底端 + 中间立杆
-      if (rail) {
-        const zA = -0.05, yLine = z => rise + 1.0 + z * slope;
-        [-1, 1].forEach(s => {
-          const x = s * hxS;
-          ladderRound(parts, 'rail', V3(x, yLine(zA), mz(zA)), V3(x, yT, mz(zF)), rr, 8);
-          ladderRound(parts, 'rail', V3(x, yLine(zA) - 0.48, mz(zA)), V3(x, yT - 0.48, mz(zF)), rr * 0.9, 8);
-          ladderRound(parts, 'rail', V3(x, 0.02, mz(zA)), V3(x, yLine(zA), mz(zA)), rr, 8);
-          const zm = zA + (zF - zA) * 0.52, ym = yLine(zm);
-          ladderRound(parts, 'rail', V3(x, ym - 0.95, mz(zm)), V3(x, ym, mz(zm)), rr * 0.9, 8);
-        });
-      }
-    };
-    if (!hide.stair) buildStair(z => z);
-    if (hide.tailStair) buildStair(z => zB + zF - z);       // 尾端梯步：镜像到平台后沿，对向落地
-    // 4) 平台护栏：圆管双横杆（顶栏 1.0m / 中栏 0.52m）+ 四角立柱（上端圆弯转入顶栏）+ 梯口两侧立柱
-    //    hide.side 隐藏左右两侧横杆；hide.tail 隐藏尾端横杆与尾端两立柱的圆弯
-    if (guard) {
-      const hx = PW / 2, tail = !hide.tail, side = !hide.side, ts = !!hide.tailStair;
-      const corner = (x, z, dir, doBend) => {
-        ladderRound(parts, 'rail', V3(x, H, z), V3(x, doBend ? yT - rc : yT, z), rr, 8);
-        if (!doBend) return;
-        const g = new T.TorusGeometry(rc, rr, 6, 8, Math.PI / 2);
-        if (dir > 0) g.rotateZ(Math.PI / 2);
-        parts.rail.push({ geo: g, matrix: trs(x + dir * rc, yT - rc, z) });
-      };
-      corner(-hx, zF, 1, true); corner(hx, zF, -1, true);
-      corner(-hx, zB, 1, tail); corner(hx, zB, -1, tail);
-      [-1, 1].forEach(s => ladderRound(parts, 'rail', V3(s * hxS, H, zF), V3(s * hxS, yT, zF), rr, 8));
-      if (ts) [-1, 1].forEach(s => ladderRound(parts, 'rail', V3(s * hxS, H, zB), V3(s * hxS, yT, zB), rr, 8));
-      // 前侧梯口两边（顶栏 + 中栏）
-      ladderRound(parts, 'rail', V3(-(hx - rc), yT, zF), V3(-hxS, yT, zF), rr, 8);
-      ladderRound(parts, 'rail', V3(hxS, yT, zF), V3(hx - rc, yT, zF), rr, 8);
-      ladderRound(parts, 'rail', V3(-hx, yM, zF), V3(-hxS, yM, zF), rr * 0.9, 8);
-      ladderRound(parts, 'rail', V3(hxS, yM, zF), V3(hx, yM, zF), rr * 0.9, 8);
-      // 左右两侧（顶栏 + 中栏）
-      if (side) {
-        ladderRound(parts, 'rail', V3(-hx, yT, zF), V3(-hx, yT, zB), rr, 8);
-        ladderRound(parts, 'rail', V3(hx, yT, zF), V3(hx, yT, zB), rr, 8);
-        ladderRound(parts, 'rail', V3(-hx, yM, zF), V3(-hx, yM, zB), rr * 0.9, 8);
-        ladderRound(parts, 'rail', V3(hx, yM, zF), V3(hx, yM, zB), rr * 0.9, 8);
-      }
-      // 尾端（顶栏 + 中栏）：尾端有梯步时同样留出梯口
-      if (tail) {
-        if (ts) {
-          ladderRound(parts, 'rail', V3(-(hx - rc), yT, zB), V3(-hxS, yT, zB), rr, 8);
-          ladderRound(parts, 'rail', V3(hxS, yT, zB), V3(hx - rc, yT, zB), rr, 8);
-          ladderRound(parts, 'rail', V3(-hx, yM, zB), V3(-hxS, yM, zB), rr * 0.9, 8);
-          ladderRound(parts, 'rail', V3(hxS, yM, zB), V3(hx, yM, zB), rr * 0.9, 8);
-        } else {
-          ladderRound(parts, 'rail', V3(-hx, yT, zB), V3(hx, yT, zB), rr, 8);
-          ladderRound(parts, 'rail', V3(-hx, yM, zB), V3(hx, yM, zB), rr * 0.9, 8);
-        }
-      }
-    }
-    // 5) 顶部平台：灰花纹板面 + 黄色裙边（遮住最后一级踢面）+ 灰钢承重梁 + 加粗方管支腿
-    const skirt = Math.max(0.2, Math.min(0.34, rise + 0.02));
-    ladderDeck(parts, 0, zDeckC, PW, deckD, H, false, false, 0, { beam: true, flush: true, skirt: skirt, leg: 0.08 });
-  }
-  /* ---- 梯子三向尺寸：高度 h / 梯宽 w / 水平长度 len 相互独立 ----
-     len 是「占地进深」：梯脚最前缘 → 平台（或斜梯顶）最后缘，含平台深度。
-     d.len 缺省（<=0.15）时按老规则由踢面反推踏步，仅用于兼容旧存档。 */
-  const ladderClamp = (v, a, b) => Math.max(a, Math.min(b, v));
-  function ladderDims(d) {
-    const form = d.form === 'rung' || d.form === 'switchback' || d.form === 'vertical' ? d.form : 'platform';
-    const H = ladderClamp(+d.h || 1.6, 0.3, 12);
-    const n = Math.max(2, Math.min(40, Math.round(+d.steps || 5)));
-    const W = ladderClamp(+d.w || 0.85, 0.4, 2.4);
-    const hasLen = Number.isFinite(+d.len) && +d.len > 0.15;
-    const lenIn = hasLen ? ladderClamp(+d.len, 0.15, 30) : 0;
-    // 旧规则（仅在长度缺省时兜底）：踏步进深随踢面走
-    const autoTread = ladderClamp((H / n) * 1.25, 0.18, 0.42);
-
-    if (form === 'vertical') {
-      // 直爬梯（陡梯+平台）：梯段按倾角（默认 66°）算水平投影；len = 梯段投影 + 平台进深
-      const ang = ladderClamp(+d.angle || 66, 45, 80);
-      const run = H / Math.tan(ang * D2R);
-      const tread = run / n;
-      const zF = run - tread;                       // 平台前沿（最上一级踢面处）
-      const deckD = hasLen ? ladderClamp(lenIn - zF, 0.5, 2.4) : 0.8;
-      return { form: form, H: H, n: n, W: W, run: run, deckD: deckD,
-        tread: tread, angle: ang, rise: H / n, len: zF + deckD, spanX: W + 0.5 };
-    }
-    if (form === 'rung') {
-      // 斜爬梯：长度≈水平投影，倾角与长度双向换算
-      const aMin = H / Math.tan(80 * D2R), aMax = H / Math.tan(35 * D2R);
-      let run = hasLen ? lenIn - 0.24 : H / Math.tan(ladderClamp(+d.angle || 62, 35, 80) * D2R);
-      run = ladderClamp(run, Math.max(0.3, aMin), Math.max(0.3, aMax));
-      const angle = Math.atan2(H, Math.max(0.05, run)) / D2R;
-      return { form: form, H: H, n: n, W: W, run: run, tread: 0, deckD: 0,
-        len: run + 0.24, angle: angle, rise: H / (n + 1) };
-    }
-    if (form === 'switchback') {
-      const n1 = Math.ceil(n / 2), n2 = n - n1;
-      const deckD = hasLen ? ladderClamp(lenIn * 0.16, 0.55, 1.2) : Math.max(0.55, autoTread * 2);
-      const run = hasLen ? Math.max(0.3, lenIn - 1.5 * deckD) : n1 * autoTread;
-      return { form: form, H: H, n: n, n1: n1, n2: n2, W: W, run: run, deckD: deckD,
-        tread: run / n1, angle: 0, rise: H / n, len: run + 1.5 * deckD,
-        spanX: 2 * W + 0.18 };
-    }
-    const deckD = hasLen ? ladderClamp(lenIn * 0.26, 0.55, 1.4) : Math.max(0.55, autoTread * 2);
-    const run = hasLen ? Math.max(0.3, lenIn - deckD) : n * autoTread;
-    return { form: form, H: H, n: n, W: W, run: run, deckD: deckD,
-      tread: run / n, angle: 0, rise: H / n, len: run + deckD };
-  }
-  // 踏步进深 / 踢面高是否落在常用区间（踏面 220~300mm、踢面 ≤200mm）
-  function ladderWarn(D) {
-    if (D.form === 'rung') {
-      if (D.angle > 75) return '偏陡（>75°），接近直爬梯';
-      if (D.angle < 45) return '偏缓（<45°），占地面大';
-      return '';
-    }
-    if (D.form === 'vertical') {
-      const ri = D.rise * 1000, tr = D.tread * 1000, bad = [];
-      if (ri > 320) bad.push('踢面 ' + Math.round(ri) + 'mm 偏高');
-      if (tr < 90) bad.push('踏面 ' + Math.round(tr) + 'mm 偏窄');
-      if (D.angle < 50) bad.push('倾角 ' + Math.round(D.angle) + '° 偏缓');
-      return bad.join(' · ');
-    }
-    const tr = D.tread * 1000, ri = D.rise * 1000, bad = [];
-    if (tr < 200) bad.push('踏面 ' + Math.round(tr) + 'mm 偏窄');
-    if (tr > 320) bad.push('踏面 ' + Math.round(tr) + 'mm 偏宽');
-    if (ri > 210) bad.push('踢面 ' + Math.round(ri) + 'mm 偏高');
-    if (ri < 100) bad.push('踢面 ' + Math.round(ri) + 'mm 偏矮');
-    return bad.join(' · ');
-  }
+  /* V-05：梯子 parts 装配（ladderParts / ladderBox / ladderBeam / ladderRound / ladderFlight / ladderDeck /
+     ladderRungs / ladderVertical）与三向尺寸派生（ladderClamp / ladderDims / ladderWarn）已原样搬到
+     viewer/parts/geo-ladder.js；梯子材质（LMAT 缓存）与 ladderMesh 成组仍在下方本文件内。 */
   // 改完尺寸后即时刷新面板里的派生提示（踏面/踢面/倾角），不重建整个属性卡以免输入框失焦
   function syncLadderHint(d) {
     const D = ladderDims(d), warn = ladderWarn(D);

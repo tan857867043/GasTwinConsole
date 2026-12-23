@@ -37,6 +37,8 @@ contextBridge.exposeInMainWorld('dt', {
     version: () => ipcRenderer.invoke('app:version'),
     info: () => ipcRenderer.invoke('app:info'),
     reportError: (payload) => ipcRenderer.send('app:report-error', payload),
+    // 诊断包导出：只传数据，文件名 / 目录由主进程生成，返回 {ok, path|error}
+    exportDiag: (payload) => ipcRenderer.invoke('app:export-diag', payload),
     onRecovered: (cb) => {
       if (typeof cb !== 'function') return () => {};
       const fn = (_e, payload) => { try { cb(payload); } catch (err) {} };

@@ -13,7 +13,7 @@
      · data   { protocol, text, hex, ts } 设备主动上报
               （主进程 device:event 的 {type:'unsolicited', protocol, text, hex}
               载荷，ts 为渲染进程接收时刻；渲染进程不轮询、不直接碰 socket）
-   接口：getState / getConfig / setConfig / connect / disconnect / send / on / off
+   接口：getState / getConfig / setConfig / resetConfig / connect / disconnect / send / on / off
    状态机约定：
      · 连接代次 connSeq：每次 connect / disconnect 递增；在途的 bridge IPC 回调、
        ws 定时器与 socket 回调只有在代次一致时才能改 state（修复“连接中取消后
@@ -89,6 +89,14 @@
   function getConfig() { return Object.assign({}, cfg); }
   function setConfig(patch) {
     Object.assign(cfg, patch);
+    saveCfg();
+    emit('config', getConfig());
+    return getConfig();
+  }
+  // 恢复默认配置（DEFAULT_CFG）：仅重置配置并持久化/通知，不触碰链路状态机
+  // （是否断开/重连由调用方按当前状态决定，见 js/link.js 的恢复默认按钮）
+  function resetConfig() {
+    cfg = Object.assign({}, DEFAULT_CFG);
     saveCfg();
     emit('config', getConfig());
     return getConfig();
@@ -349,6 +357,7 @@
     isDesktop: !!bridge,
     getConfig: getConfig,
     setConfig: setConfig,
+    resetConfig: resetConfig,
     getState: getState,
     connect: connect,
     disconnect: disconnect,

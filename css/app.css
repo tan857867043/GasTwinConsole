@@ -690,7 +690,7 @@ body.detail-open #menuSiteGroup { display: block; }
 .dc-sec-head b { font-size: 12px; font-weight: 600; letter-spacing: .04em; color: #d6e9fa; padding-left: 8px; position: relative; }
 .dc-sec-head b::before { content: ""; position: absolute; left: 0; top: 50%; width: 4px; height: 4px; background: var(--acc); transform: translateY(-50%) rotate(45deg); box-shadow: 0 0 6px rgba(70, 195, 250, .85); }
 .dc-sec-head span { font-size: 12px; color: var(--txt-3); }
-.dc-sec-head .r { margin-left: auto; }
+.dc-sec-head .r { margin-left: auto; display: inline-flex; align-items: center; gap: 6px; }
 .seg { display: flex; gap: 3px; padding: 3px; background: var(--bg-input); border: 1px solid rgba(60, 150, 215, .22); }
 .seg button { flex: 1; height: 26px; font-size: 12px; color: var(--txt-3); white-space: nowrap; }
 .seg button:hover { color: var(--txt); }
@@ -762,10 +762,11 @@ body.detail-open #menuSiteGroup { display: block; }
 /* ============ 提示条 ============ */
 .toasts { position: fixed; right: 14px; bottom: calc(var(--status-h) + 12px); z-index: 95; display: flex; flex-direction: column; align-items: flex-end; gap: 6px; pointer-events: none; }
 .toast {
-  display: inline-flex; align-items: center; gap: 8px; padding: 8px 12px; font-size: 12px;
+  display: inline-flex; align-items: center; gap: 8px; padding: 8px 12px; font-size: 12px; max-width: min(560px, 84vw);
   background: linear-gradient(180deg, rgba(10, 34, 62, .97), rgba(6, 20, 40, .97)); border: 1px solid rgba(70, 180, 240, .42); border-left: 2px solid var(--acc); color: var(--txt);
   box-shadow: 0 10px 26px rgba(0, 0, 0, .55); animation: toastIn .2s ease both;
 }
+.toast span { min-width: 0; overflow-wrap: anywhere; }
 .toast i { width: 6px; height: 6px; border-radius: 50%; background: var(--acc); box-shadow: 0 0 6px currentColor; flex: 0 0 auto; }
 .toast.ok { border-left-color: var(--ok); } .toast.ok i { background: var(--ok); }
 .toast.warn { border-left-color: var(--warn); } .toast.warn i { background: var(--warn); }

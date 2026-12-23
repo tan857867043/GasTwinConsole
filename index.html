@@ -441,7 +441,7 @@ html, body { margin: 0; background: #040e1f; }
   </div>
   <div class="dialog-body">
     <section class="dc-sec">
-      <div class="dc-sec-head"><b>通讯方式</b><span id="linkModeHint">模拟网关</span></div>
+      <div class="dc-sec-head"><b>通讯方式</b><span id="linkModeHint">模拟网关</span><span class="r"><button type="button" class="btn sm" id="cfgReset" title="恢复默认通讯配置（模拟网关）">恢复默认</button></span></div>
       <div class="seg" id="modeSeg">
         <button type="button" data-mode="sim" class="on">模拟网关</button>
         <button type="button" data-mode="tcp">TCP 直连</button>
@@ -477,7 +477,7 @@ html, body { margin: 0; background: #040e1f; }
     </section>
 
     <section class="dc-sec">
-      <div class="dc-sec-head"><b>通讯日志</b><span class="r"><button type="button" class="btn sm" id="logClear">清空</button></span></div>
+      <div class="dc-sec-head"><b>通讯日志</b><span class="r"><button type="button" class="btn sm" id="diagExport" title="导出诊断包（JSON）">导出诊断包</button><button type="button" class="btn sm" id="logClear">清空</button></span></div>
       <div class="log-box" id="logBox"><div class="log-empty">暂无记录</div></div>
     </section>
   </div>

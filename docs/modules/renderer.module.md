@@ -10,9 +10,9 @@
 
 - `index.html`：唯一展示端入口；`<head>` 首行内联启动控制器（`window.__dtBoot` 装配顺序固定：`station-data.js → js/vendor/pako.js → basemap-data.js → admin-data.js → js/comm.js → js/link.js → js/app.js → js/shell.js`）。
 - `js/app.js`：地图/详情/快捷键/关于面板装配，暴露只读调试钩子 `window.__dtApp` 与 `window.__dtBoot`。
-- `js/comm.js`：通讯抽象 `window.DTComm`（`getState/getConfig/setConfig/connect/disconnect/send/on/off`）。
-- `js/link.js`：链路面板 `window.DTLink`（`openDrawer/closeDrawer/isDrawerOpen/toast/refresh`）。
-- `js/shell.js`：外壳面板渲染（顶栏/侧栏/占位面板）。
+- `js/comm.js`：通讯抽象 `window.DTComm`（`getState/getConfig/setConfig/resetConfig/connect/disconnect/send/on/off`）；`resetConfig()` 重置为 `DEFAULT_CFG` 并持久化/派发 `config`，不触碰链路状态机。
+- `js/link.js`：链路面板 `window.DTLink`（`openDrawer/closeDrawer/isDrawerOpen/toast/refresh/resetConfig/exportDiag/diagPayload`）。
+- `js/shell.js`：外壳面板渲染（顶栏/侧栏/占位面板）+ 菜单命令表 `window.__dtShell`（`runCmd/resolve/commands/dynamic/keyCommands`）与 `window.DTShell`（`renderProps/placeholder/runCmd`）。
 
 ## 文件清单
 
@@ -20,9 +20,9 @@
 |---|---|
 | `index.html` | 展示端页面：CSP、内联启动 CSS/JS、顶栏、侧栏、地图工作区、链路抽屉、关于对话框（`#aboutModal`）、toast 容器 |
 | `js/app.js` | 地图渲染与交互编排、站场详情、快捷键、桌面窗口控制、可观测性（错误上报/恢复提示）、关于面板 |
-| `js/shell.js` | 外壳面板与占位内容 |
-| `js/link.js` | 通讯链路面板（依赖 `window.DTComm`；toast 实现唯一来源） |
-| `js/comm.js` | 通讯层状态机（bridge / sim / ws 三通道） |
+| `js/shell.js` | 外壳面板与占位内容；命令表（菜单 `data-cmd` / 快捷键 / `runCmd` 统一入口） |
+| `js/link.js` | 通讯链路面板（依赖 `window.DTComm`；toast 实现唯一来源；日志持久化、恢复默认、诊断包导出） |
+| `js/comm.js` | 通讯层状态机（bridge / sim / ws 三通道）+ 配置默认值/`resetConfig` |
 | `css/app.css` | 展示端全部样式（含 `.modal-kv` 关于面板样式） |
 | `css/ui/title-bar.png` | 顶栏装饰贴图（`index.html` 引用） |
 
@@ -35,6 +35,7 @@
   - `window.dt.win.*`（minimize / maximize / close / isMaximized / onMaximizeChange）
   - `window.dt.device.*`（connect / disconnect / send / getState / onEvent）
   - `window.dt.app.version()`、`window.dt.app.info()`、`window.dt.app.reportError(payload)`、`window.dt.app.onRecovered(cb)`
+  - `window.dt.app.exportDiag(payload)`（S-02；仅收对象、≤512 KB，主进程写 `<userData>/logs/diag-YYYYMMDD-HHMMSS.json`，返回 `Promise<{ok:true,path}|{ok:false,error}>`；渲染侧不传路径）
   - `device:event` 载荷：`{type:'state', status, mode, target, detail}`；`{type:'unsolicited', protocol, text, hex}`
 - 浏览器环境无 `window.dt` 时全部走降级路径（模拟网关 / 浏览器预览文案），不得报错。
 - 不引入任何第三方前端库、运行时 CDN、远程字体。
@@ -152,15 +153,47 @@ node -e "const fs=require('fs'),c=require('crypto');const m=fs.readFileSync('ind
 - `station-data.js` 预警态样例属数据口径（后端），本轮未动。
 - 本岗未运行 `npm run verify` / `smoke` / `detail` / `verify_display`（Electron 单实例锁，由主理人统一跑）；`node tools/check_static.mjs` PASS（12 JS + 6 路径）。
 
+## 外壳命令表（S-01 · ADR-RENDERER-004）
+
+- `js/shell.js` 用一张命令表替代原 `runCmd` 的字符串 if/else 串联，菜单 `data-cmd`、外壳快捷键、脚本调用统一走 `runCmd(cmd) → resolveCommand(cmd)`：
+  - `COMMANDS`（`{ label, run(app, arg) }`）：`menu / full / side / insp / tilt / hill / fit / perf / link / linktest / about / exit / back / prev / next`（原 14 条全部保留，`menu` 供 F10 走同一表）。
+  - `DYNAMIC_COMMANDS.station = { prefix:'station:', run(app, id) → app.gotoStation(id) }`；`#menuStations` 站场菜单由同一 `prefix` 渲染 `data-cmd="station:<id>"`；空/未知命令不命中（`station:` 无 id 不派发）。
+  - `KEY_COMMANDS`：`F1 → about`、`Ctrl/Meta+1 → side`、`Ctrl/Meta+2 → insp`、`F10 → menu`（与菜单同一入口，不各写一套逻辑）。
+  - 行为契约（与拆分前一致）：`__dtApp` 未就绪或缺成员时静默跳过（`toggleTilt/toggleHill/togglePerfHud/fitOverview/closeDetail/stepStation(±1)/toggleFullscreen/gotoStation`）；纯 DOM 命令走元素 click（`#sideToggle/#inspToggle/#linkPill/#aboutBtn/#menuBtn/#winClose`）；`exit` 桌面端（`body.desktop`）点 `#winClose`，浏览器回退 `window.close()`；`linktest` 开抽屉并在 60 ms 后 focus/select `#testPayload`。
+- 占位数据与渲染（`PLACEHOLDER` / `renderOverview` / `renderLinkBars` / `renderWeek` / `renderCompare` / `renderSpark` / `renderProps`）保持独立，不依赖命令表；`index.html` 菜单 DOM（`#menubar`/`#menuBtn`/`data-cmd`/`#menuStations`）未改动。
+- 可单测入口：`window.__dtShell = { runCmd, resolve, commands, dynamic, keyCommands }`；`DTShell` 增 `runCmd`（既有 `renderProps/placeholder` 不变）。
+- 单测 `test/shell.test.mjs`（8 项，vm + 假 DOM + 假 `__dtApp`）：`index.html` 全部 `data-cmd` 均可解析、原 14 命令无遗漏、`station:<id>` 解析与分发、8 条 app 命令分派参数、DOM 命令 click 目标、`exit` 双路径、缺 `__dtApp`/缺成员不抛错、快捷键表与菜单同表、站场菜单由同一前缀渲染。
+
+## 链路面板增强（S-02 · ADR-RENDERER-005）
+
+- **恢复默认**（`index.html` `#cfgReset`，`js/link.js` `doResetConfig` + `js/comm.js` `resetConfig()`）：
+  - `resetConfig()` 把配置整体换为 `DEFAULT_CFG`（`mode:'sim', host:'192.168.1.100', port:502, protocol:'line', wsUrl:'ws://127.0.0.1:8765', timeoutMs:2000, connectTimeoutMs:5000, autoReconnect:true, reconnectDelayMs:1000, maxReconnectDelayMs:10000`）、写回 `dt.comm.cfg.v2`、派发 `config`；非默认新增键（如残留的 `password/token`）一并清除；**不触碰状态机**。
+  - `doResetConfig()`：按钮置灰防重复；`connected|connecting` → 先 `disconnect()`（按 Promise 串行兼容未来异步化）→ `resetConfig()` → `syncConfigUI()/renderState()` → `C.connect()` 用默认配置重连（默认模拟网关即时就绪）→ 成功/失败写日志；`error` 状态仅断开清理；`disconnected` 不擅自重连；每个分支 toast + 日志反馈，结束恢复按钮。
+- **日志持久化**（`dt.link.log.v2`，兼容既有 `{t,text,lv}` 条目）：
+  - `MAX_LOG 60 → 200`；`MAX_LOG_TEXT = 800` 单条截断（尾部 `…(+n)`）；加载时过滤非对象/非数值 `t` 条目并截到 200。
+  - 写入 `localStorage` 失败（配额/禁用）先降到最近 1/4 重试一次，仍失败静默放弃；读取/构造异常静默回退空数组；「清空」`#logClear` 同时 `removeItem` 该 key。
+- **导出诊断包**（`index.html` `#diagExport`，`js/link.js` `doExportDiag/buildDiagPayload`）：
+  - 载荷 `{ schema:1, exportedAt(ISO), ua, app, link:{ state, config }, logs }`：`app` 取 `window.dt.app.info()`（无桌面桥回退 `{version:'web'}`，调用失败 `{version:'web', error}`）；`link.state/config` 用 `DTComm.getState()/getConfig()`。
+  - 脱敏：`sanitize()` 按键名掩码（`pass/pwd/secret/token/auth/credential/apiKey/privateKey` → `***`）并掩码 URL userinfo（`ws://***@host`）；日志 `text` 再过 `maskSensitiveText()`（`password=…/token=…` → `***`）并截断到 500 字符；收发测试日志**只写摘要**（`summarizePayload`：前 48 字符 + `…(共 N 字符)`），不落报文原文。
+  - 预算：`DIAG_BUDGET_BYTES = 480 KB`（契约上限 512 KB 留余量），按格式化 JSON 字节二分裁剪最旧日志，触发时标注 `logsTruncated:true` / `logsOmitted:N`。
+  - 落盘：桌面端（`dt.app.exportDiag` 存在）直接 `exportDiag(payload)`，成功 toast「诊断包已导出（本机路径）：<path>」并写日志；无该 API 走 `Blob` + `a[download="diag-YYYYMMDD-HHMMSS.json"]` 回退；返回 `{ok:false}` / Promise reject / 构建异常均 toast err + 失败日志（不静默），按钮在导出结束后恢复可点。
+  - **隐私提示**：诊断包仅落本机，包含链路行为日志（已做键值脱敏与摘要截断，但无法保证自由文本内敏感信息被识别），外发前需人工确认；导出的路径属本机路径，勿直接贴入外部工单。
+- `index.html` 新增 `#cfgReset`（通讯方式区）、`#diagExport`（通讯日志区）；`css/app.css` `.dc-sec-head .r` 改为 inline-flex + gap 6px，`.toast` 增 `max-width: min(560px, 84vw)` 与 `.toast span { min-width:0; overflow-wrap:anywhere; }`（长路径 toast 不撑破视口）；字号仍 ≥12px。
+- 单测：`test/link.test.mjs`（10 项：历史加载/200 上限/非法条目、损坏存储静默降级、配置与日志脱敏、480KB 裁剪、`app.info` 失败回退、报文摘要与 800 截断、配额降级、清空删 key、恢复默认已连接/未连接/error 三路径）；`test/comm-config.test.mjs`（3 项：默认补全、`resetConfig` 持久化+事件+清非默认键、`getConfig` 副本）。自检（临时无头 Edge + CDP 脚本，不入库）：31/31 通过（菜单/快捷键全命令、恢复默认两路径、日志持久化跨刷新、浏览器 Blob 回退与桌面 `exportDiag` stub 成功/失败/reject/预算裁剪、清空、无 console 错误）；抽屉截图目检通过。
+- 未做/边界：Electron 真机 `exportDiag` 落盘路径与 toast 显示由主理人 `npm run verify`/手工复核；`preload` 侧 `exportDiag` 不在本模块。
+
 ## 决策记录（ADR 摘要）
 
 - **ADR-RENDERER-001（CSP 基线）**：上下文 —— E-02 要求 index.html 启用 CSP 且不破坏 `file://` 与查看器。备选 —— ①`script-src 'unsafe-inline'`；②hash 白名单内联脚本 + `'self'` 外链；③拆外置启动脚本改 nonce。取舍 —— 选 ②（不拆文件、不改启动顺序、无运行期 nonce 需求，最小改动）；代价：改内联脚本必须重算 hash（已在 `index.html` 注释与本文件写明）。退出成本 —— 低：回退一行为删除 meta；若需拆启动脚本，改 ③ 并删 hash。
 - **ADR-RENDERER-002（连接代次令牌）**：上下文 —— 连接中取消后迟到回调改写状态、Promise 悬挂；WS error 被 onclose 覆盖。备选 —— ①仅靠全局 `state` 判断；②连接代次 `connSeq` + 闭包局部 `settled/failed/opened` + 自有 Promise 句柄。取舍 —— 选 ②（不依赖全局状态时序，可单测）；代价：每个异步回调多一次代次比较。退出成本 —— 低：接口未变，可整体回退 `js/comm.js` 单文件。
 - **ADR-RENDERER-003（错误上报节流）**：上下文 —— 渲染端异常需落主进程日志，但不能被同一异常的重复抛出错峰或死循环拖垮 IPC。备选 —— ①不节流全量上报；②2 s 去重 + 20 条/会话上限 + 字段截断；③采样。取舍 —— 选 ②（保留首发现场、风暴自动收敛，条数与长度有上界）。(3) 采样会丢首错上下文不取。退出成本 —— 低：策略常量集中在 `initObservability` 顶部。
+- **ADR-RENDERER-004（外壳命令表）**：上下文 —— S-01 要求菜单/快捷键/脚本调用同一入口且可单测，`runCmd` 的字符串 if/else 与 `__dtApp` 成员判断分散难回归。备选 —— ①保留 if/else 仅抽函数；②静态 `COMMANDS` + 动态 `DYNAMIC_COMMANDS` 表 + `resolveCommand` 查表分发，`KEY_COMMANDS` 指向同一表。取舍 —— 选 ②（菜单 `data-cmd` 直接即命令名，新增/删除命令只改一处；纯 Node vm 可测；不改任何 DOM/全局既有契约）；代价：命令必须带 `label` 与完整 `run`，动态前缀需显式登记。退出成本 —— 低：单文件 `js/shell.js` 内命令表段可整体回退。
+- **ADR-RENDERER-005（诊断包预算与脱敏）**：上下文 —— `dt.app.exportDiag` 契约限定对象 ≤512 KB，而日志会含收发报文且上限已提到 200 条；日志原文/口令若直出会撑破上限并泄露。备选 —— ①全量日志直出由主进程拒绝；②报文日志记原文、诊断包端脱敏；③报文日志只记摘要（48 字符+长度）+ 键值掩码，诊断包端裁剪 500 字符并按 480 KB 预算二分裁剪日志标注 `logsTruncated/logsOmitted`。取舍 —— 选 ③（从写入侧就限制原文落地，配额与 IPC 都安全；导出仍保留行为轨迹）；代价：日志不含完整报文（排障需现场重现），自由文本敏感值无法可靠识别需人工确认后再外发。退出成本 —— 低：常量 `LOG_PAYLOAD_PREVIEW/MAX_LOG_TEXT/DIAG_MAX_LOG_TEXT/DIAG_BUDGET_BYTES` 与两个纯函数集中在 `js/link.js`。
 
 ## 变更记录
 
 | 日期 | 变更 | 负责人 |
 |---|---|---|
-| 2026-12-23 | 建立本模块文档。`js/comm.js` 状态机健壮性（连接代次、Promise 兜底结算、ws 错误锁定、旧 socket 隔离、ws 指数退避重连、`unsolicited→data`、默认配置补齐）；`js/app.js` 渲染进程错误上报/恢复提示/关于面板运行时字段；`index.html` CSP 与关于面板新增 6 字段；`css/app.css` 关于面板换行与跨列；`comm.js` 纯逻辑自检 41/41、无头 Edge 实测 CSP/启动/关于面板通过（Electron 实跑待主理人验收） | frontend |
+| 2026-12-23 | 建立本模块文档。`js/comm.js` 状态机健壮性（连接代次、Promise 兜底结算、ws 错误锁定、旧 socket 隔离、ws 指数退避重连、`unsolicited→data`、默认配置补齐）；`js/app.js` 渲染进程错误上报/恢复提示/关于面板运行时字段；`index.html` CSP 与关于面板新增 6 字段；`css/app.css` 关于面板换行与跨列；`comm.js` 纯逻辑自检 41/41、无头 Edge 实测 CSP/启动/关于面板通过（Electron 实跑主理人验收） | frontend |
 | 2026-12-23 | R-04 可读性：`css/app.css` 70 处 <12px 字号归零（正文/标签/按钮/列表/表头/图表轴/图例/时间戳 ≥12px；关键读数 `.bl-val` 13→16、`.ov-ring-in b` 27、`.bd-num b` 16、`.prop-head b` 16、`.k-val` 22），顶部写明字号下限规则；布局补偿（`.st-item` 30px 与 `.tree-group-head` 20px 保持不变、`.bl-row` 15→24 + 列 86/40→112/44、`.week-chart` 108→118、`#menubar` 620→`min(700px, 100vw-24px)`、`.pgrid .pr` 24→26、≤1320 窄屏条带压缩）；无头 Edge+CDP 量测 1600×900 / 1920×1080（附加 1280×720）：<12px 命中 0、裁切 0、横向溢出 0、`#stationList` 滚动行为不变；`css/viewer.css`（12 处 backdrop-filter）与 `index.html` 内联启动样式 3 处 <12px 未动（范围外） | renderer |
+| 2026-12-23 | S-01/S-02：`js/shell.js` 菜单命令表化（`COMMANDS`/`DYNAMIC_COMMANDS.station`/`KEY_COMMANDS` 统一 `runCmd/resolveCommand`，`#menuStations` 同前缀渲染，导出 `__dtShell`/`DTShell.runCmd`，占位渲染解耦）；`js/comm.js` 增 `resetConfig()`；`js/link.js` 增恢复默认（断开→重置→重连/error 清理/未连接不重连，Promise 串行 + toast/日志）、日志 `MAX_LOG 60→200` + 单条 ≤800 截断 + 配额降级 + 清空删 key、报文日志改摘要+口令式键值掩码、导出诊断包（`dt.app.exportDiag` / Blob 回退 `diag-YYYYMMDD-HHMMSS.json`、配置/日志脱敏、480 KB 预算裁剪 `logsTruncated/logsOmitted`、成败 toast+日志）；`index.html` `#cfgReset`/`#diagExport`；`css/app.css` `.dc-sec-head .r` gap、`.toast` max-width/换行；`test/shell.test.mjs` 8 + `test/link.test.mjs` 10 + `test/comm-config.test.mjs` 3 全过，无头 Edge 自测 31/31、`verify_display` 40/40；Electron 主理人验 | renderer |

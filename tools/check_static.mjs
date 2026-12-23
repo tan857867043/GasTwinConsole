@@ -1,4 +1,4 @@
-// L0 静态门禁：语法检查 + 关键文件存在性 + 数据文件可解析
+// L0 静态门禁：语法检查 + 关键文件存在性 + 数据文件可解析 + 查看器脚本加载顺序
 // 用法：node tools/check_static.mjs
 import fs from 'fs';
 import path from 'path';
@@ -9,11 +9,61 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const JS_FILES = [
   'js/app.js', 'js/shell.js', 'js/comm.js', 'js/link.js',
   'desktop/main.js', 'desktop/device-link.js', 'desktop/preload.js', 'desktop/viewer-preload.js',
-  'station-data.js', 'basemap-data.js', 'admin-data.js', 'viewer/pf-app.js'
+  'station-data.js', 'basemap-data.js', 'admin-data.js', 'viewer/pf-app.js',
+  'viewer/parts/geo-basic.js', 'viewer/parts/geo-path.js',
+  'viewer/parts/geo-vessel.js', 'viewer/parts/geo-ladder.js'
 ];
 const REQUIRED = ['index.html', '管道程序化建模工具.html', 'package.json', 'css/app.css', 'css/viewer.css', 'tiles'];
 const fails = [];
 const t0 = Date.now();
+
+/* 查看器脚本顺序断言（V-05 拆分后纯几何工厂在 viewer/parts/）：
+   只做必需路径断言，不追求通用 HTML 解析——把 HTML 里的 <script src="viewer/…"> 按出现顺序列出来，
+   校验 4 个 parts 各被引用一次、都在 viewer/pf-app.js 之前，且 geo-basic 先于 geo-path / geo-ladder，
+   并且 viewer/three.min.js 先于全部 parts（parts 直接依赖全局 THREE）。
+   HTML 注释里的 script 不算加载（先剥注释），src 上的 ?v= 缓存串不参与比较。 */
+const VIEWER_HTML = '管道程序化建模工具.html';
+const VIEWER_APP = 'viewer/pf-app.js';
+const VIEWER_THREE = 'viewer/three.min.js';
+const VIEWER_PARTS = [
+  'viewer/parts/geo-basic.js', 'viewer/parts/geo-path.js',
+  'viewer/parts/geo-vessel.js', 'viewer/parts/geo-ladder.js'
+];
+function checkViewerScriptOrder() {
+  const out = [];
+  let html = '';
+  try { html = fs.readFileSync(path.join(ROOT, VIEWER_HTML), 'utf8'); }
+  catch (e) { return [`无法读取 ${VIEWER_HTML}: ${e.message}`]; }
+  const clean = html.replace(/<!--[\s\S]*?-->/g, '');
+  const order = [];
+  for (const tag of (clean.match(/<script\b[^>]*>/gi) || [])) {
+    const m = /\bsrc\s*=\s*["']([^"']+)["']/i.exec(tag);
+    if (!m) continue;
+    const src = m[1].trim().split(/[?#]/)[0];
+    if (/^viewer\//i.test(src)) order.push(src);
+  }
+  const pos = name => order.indexOf(name);
+  const cnt = name => order.filter(x => x === name).length;
+  for (const p of [...VIEWER_PARTS, VIEWER_APP]) {
+    const n = cnt(p);
+    if (n === 0) out.push(`${VIEWER_HTML} 未引用 ${p}`);
+    else if (n > 1) out.push(`${VIEWER_HTML} 重复引用 ${p}（${n} 次）`);
+  }
+  if (out.length) return out;
+  const nThree = cnt(VIEWER_THREE);
+  if (nThree === 0) out.push(`${VIEWER_HTML} 未引用 ${VIEWER_THREE}`);
+  else if (nThree > 1) out.push(`${VIEWER_HTML} 重复引用 ${VIEWER_THREE}（${nThree} 次）`);
+  else if (VIEWER_PARTS.some(p => pos(VIEWER_THREE) > pos(p))) {
+    out.push(`${VIEWER_THREE} 必须在 viewer/parts/* 之前加载（parts 依赖全局 THREE）`);
+  }
+  for (const p of VIEWER_PARTS) {
+    if (pos(p) > pos(VIEWER_APP)) out.push(`${p} 必须在 ${VIEWER_APP} 之前加载（位置 ${pos(p)} > ${pos(VIEWER_APP)}）`);
+  }
+  for (const dep of ['viewer/parts/geo-path.js', 'viewer/parts/geo-ladder.js']) {
+    if (pos('viewer/parts/geo-basic.js') > pos(dep)) out.push(`viewer/parts/geo-basic.js 必须先于 ${dep} 加载`);
+  }
+  return out;
+}
 
 for (const f of JS_FILES) {
   const abs = path.join(ROOT, f);
@@ -28,6 +78,7 @@ for (const f of JS_FILES) {
 for (const f of REQUIRED) {
   if (!fs.existsSync(path.join(ROOT, f))) fails.push(`缺少必需文件/目录 ${f}`);
 }
+fails.push(...checkViewerScriptOrder());
 try {
   const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
   if (!pkg.scripts || !pkg.scripts.smoke) fails.push('package.json 缺少 scripts.smoke');

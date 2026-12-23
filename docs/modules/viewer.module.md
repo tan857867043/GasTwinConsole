@@ -17,11 +17,30 @@
 2. `viewer/pako.js`、`viewer/utif.js`（资源包 gzip / TGA 贴图）
 3. `viewer/fbx-loader.js`（FBX 解析）
 4. `viewer/sky.js`（Preetham 天空）
-5. `viewer/pf-app.js`（主程序，单一 IIFE；编辑器与查看器共用）
-6. `viewer/ui-v1.js`、`ui-v2.js`、`ui-v3.js`（界面增强）
-7. `viewer/shot-mode.js`、`viewer/audit-mode.js`（截图/审计模式）
+5. `viewer/parts/geo-basic.js` → `geo-path.js` → `geo-vessel.js` → `geo-ladder.js`（V-05 第一批：`pf-app.js` 的纯几何工厂，挂 `window.PF_PARTS.<key>`；**必须在此处、`pf-app.js` 之前同步加载**，顺序有依赖：`geo-basic` 先于 `geo-path`/`geo-ladder`）
+6. `viewer/pf-app.js`（主程序，单一 IIFE；编辑器与查看器共用；IIFE 顶部把 parts 导出解构成同名局部标识符）
+7. `viewer/ui-v1.js`、`ui-v2.js`、`ui-v3.js`（界面增强）
+8. `viewer/shot-mode.js`、`viewer/audit-mode.js`（截图/审计模式）
 
-运行时唯一全局对象 `window.PF`（编辑器 + 查看器共用），诊断钩子为 `window.__pf*`（见下节）。展示端以 `<iframe id="modelFrame">`（浏览器）或 `<webview id="modelFrame">`（Electron，`viewer-preload.js`）加载 `管道程序化建模工具.html?...&viewer=1`。
+运行时对外全局对象是 `window.PF`（编辑器 + 查看器共用），诊断钩子为 `window.__pf*`（见下节）；**`PF_PARTS` 为 parts→pf-app 的私有装配命名空间，非对外 API，第三方/宿主不得依赖；对外契约仍只有 `window.PF`**（`window.PF_PARTS` 仅用于 `viewer/parts/*.js` 向 `pf-app.js` 单向传函数引用）。展示端以 `<iframe id="modelFrame">`（浏览器）或 `<webview id="modelFrame">`（Electron，`viewer-preload.js`）加载 `管道程序化建模工具.html?...&viewer=1`。
+
+## 拆分文件：`viewer/parts/*.js`（V-05 第一批 · 纯搬迁）
+
+`pf-app.js` 仍是单一 IIFE（隐式状态多，只能逐批搬）。第一批只搬**自包含纯函数**——仅依赖入参、全局 `THREE`、纯常量（`PI`/`D2R`/`V3`）与同批搬出的纯函数；**不搬**任何依赖闭包状态的函数（`ST`/`MAT`/`LMAT`/`VIEWER`/`DET`/`seg`/`lodN`/`boltCount`/`uid`/`nid`/模块级缓存/`renderer` 等）。
+
+| 文件 | 命名空间 | 行数 | 导出（`window.PF_PARTS.<key>`） |
+|---|---|---|---|
+| `viewer/parts/geo-basic.js` | `geoBasic` | 331 | `tube` `boxAt` `p3` `trs` `textSprite` `frameFor` `densifyPath` `clipMeshSDF` `clipBelowGround` `paintMeshSDF` `groundDivePts` `GROUND_CLEAR` `GROUND_DIVE_DEG` `GROUND_SLANT_DEG` |
+| `viewer/parts/geo-path.js` | `geoPath` | 157 | `buildPath` `samplePath` `nearestOnPath` `valveBodyRadius` `plugBodyRadius`（依赖 `geoBasic.p3`） |
+| `viewer/parts/geo-vessel.js` | `geoVessel` | 327 | `vesselVGeom` `vesselVSurfacePoint` `vesselVOutsideFactor` `devYaw` `devLocalP` `devWorldP` `devWorldD` `manualNozzleSpecV` `vesselHGeom` `vesselHSurfacePoint` `vesselHOutsideFactor` `manualNozzleSpecH` `vesselLabel` `vesselHLabel` `mkCapRedPlate` `mkCapPlateTex` `roundedPlateGeo` |
+| `viewer/parts/geo-ladder.js` | `geoLadder` | 349 | `ladderClamp` `ladderDims` `ladderWarn` `ladderParts` `ladderBox` `ladderBeam` `ladderRound` `ladderFlight` `ladderDeck` `ladderRungs` `ladderVertical`（依赖 `geoBasic.trs`） |
+
+约定（新增或继续拆时遵循）：
+
+- 每个 parts 文件是独立 IIFE，只用 `THREE` 与自己的局部常量；不改 `window` 上除 `PF_PARTS` 以外的任何东西。
+- `pf-app.js` 顶部（`const V3 = …` 之后）是唯一的绑定处：`const { … } = PF_PARTS.<key>;`，**调用点一律保持原样**；给 parts 加导出必须同步改绑定块 + HTML 的 `<script>` 顺序 + `tools/check_static.mjs` 的 `JS_FILES` + 本表。
+- **仍在 `pf-app.js` 里、不得轻易搬**（依赖闭包状态或共享材质缓存）：`seg`/`lodN`/`DET`/`boltCount`、`MAT.*`/`LMAT` 相关（`weldRing` `flangeHalfGeo` `flangeAssembly` `flangeMesh` `supportMesh` `teeMesh` `reducerMesh` `sweepVarR` `tubeFromPath` `flatCapMesh` `roundCapMesh` `handwheelGroup` `valveEndFlange` `plugBarrel` `plugJoint` `valveBarrel` `nozzle` `deviceMesh` `ladderMats`/`ladderMesh`）、`ST` 相关（`groundAt` `groundCrossings` `autoNozzlesForVessel/H` `pipeEndNear`）。
+- 共享源码指纹口径 `desktop/main.js:SOURCE_FILES` / `computeSourceHash` 目前含 `viewer/pf-app.js` 而不含 `viewer/parts/*.js`（属 MOD-DESKTOP/MOD-BUILD，由主理人决定是否纳入）。
 
 ## 与宿主消息契约（`pf-*`）
 
@@ -105,14 +124,15 @@
 ## 影响面
 
 - 改 `viewer/pf-app.js`：影响编辑器与展示端查看器（同文件）；查看器影响宿主 `js/app.js` 的 `pf-viewer-*` 消息处理、加载层/HUD 收起、相机推进。
-- `tools/check_static.mjs` 对 `viewer/pf-app.js` 做语法门禁；`npm run smoke/detail` 与 `dist/` 打包（`viewer/**/*` 进包）会加载本模块。
+- 改 `viewer/parts/*.js`：等价于改 `pf-app.js` 同名函数（调用点未变），影响面同上；parts 在 `pf-app.js` 之前同步加载，**缺文件或顺序错会让 `pf-app.js` 顶部解构拿到 `undefined` 并在首次调用时报错**（`check_static` 已把这 4 个文件纳入语法门禁，HTML 里的 `<script>` 顺序是唯一加载契约）。
+- `tools/check_static.mjs` 对 `viewer/pf-app.js` 与 `viewer/parts/geo-*.js` 做语法门禁；`npm run smoke/detail` 与 `dist/` 打包（`viewer/**/*` 进包）会加载本模块。
 - 资源归属规则一旦放松（例如把共享 `MAT.*` 或 `markMatCache` 当作自建释放）会出现黑模/丢贴图：新增自建材质/贴图时必须显式打 `userData.ownMaterial = true`，新增共享贴图应加入 `pfIsSharedTex` 判定或走模块级缓存。
 - 主循环启停影响所有依赖"每帧回调"的路径（点云、全息、相机阻尼、环境反射、后处理）：新增此类路径时须在启动前调 `loopSchedule()`。
 
 ## 验收方法
 
 ```bash
-node tools/check_static.mjs               # 静态门禁（12 JS 语法 + 必需路径）
+node tools/check_static.mjs               # 静态门禁（16 JS 语法 + 必需路径）
 node tools/probe_viewer_resources.mjs     # V-02/V-03 验收探针（无头 Edge + CDP，约 60~70s；退出码 0 = ok:true）
 node --test                               # 单测（本项目 T-02）
 # 桌面补测（主理人统一跑，Electron 单实例锁）：
@@ -155,4 +175,5 @@ node --test                               # 单测（本项目 T-02）
 
 | 日期 | 提交 | 变更 |
 |---|---|---|
-| 2026-12-23 | （V-02/V-03，待主理人提交） | 统一资源归属释放 `disposeOwnedTree`（`clearGroup`/`removeWorldSel`/`disposeStationCache`/`discardBuildGroups`/`PF.dispose` + `pagehide`）；画质降级矩阵（dpr/AO/SSR/Bloom/FXAA/阴影分档 + `postRender` 门控 + `setShadowQuality`）；主循环 `loopSchedule/loopStop`（暂停/隐藏停 rAF）；环境反射重拍节流 800ms→2000ms；诊断钩子 `__pfQualityInfo`/`__pfSetQuality`；新增验收探针 `tools/probe_viewer_resources.mjs`；新增本模块文档 |
+| 2026-12-23 | （V-02/V-03，第三轮已提交 f485b79） | 统一资源归属释放 `disposeOwnedTree`（`clearGroup`/`removeWorldSel`/`disposeStationCache`/`discardBuildGroups`/`PF.dispose` + `pagehide`）；画质降级矩阵（dpr/AO/SSR/Bloom/FXAA/阴影分档 + `postRender` 门控 + `setShadowQuality`）；主循环 `loopSchedule/loopStop`（暂停/隐藏停 rAF）；环境反射重拍节流 800ms→2000ms；诊断钩子 `__pfQualityInfo`/`__pfSetQuality`；新增验收探针 `tools/probe_viewer_resources.mjs`；新增本模块文档 |
+| 2026-12-23 | （V-05 第一批） | `pf-app.js` 纯搬迁第一批：新增 `viewer/parts/geo-basic.js`/`geo-path.js`/`geo-vessel.js`/`geo-ladder.js`（导出 47 个自包含纯几何工厂，挂 `window.PF_PARTS.<key>`），`pf-app.js` 顶部加同名解构绑定、删除原 18 个代码块（985 行），`pf-app.js` 17,397 → 16,445 行；**`管道程序化建模工具.html`**：在 `sky.js` 与 `pf-app.js` 之间插入 4 个 `<script>`（顺序 `geo-basic → geo-path → geo-vessel → geo-ladder`）；**`tools/check_static.mjs`（MOD-BUILD 侧同步）**：`JS_FILES` 增加这 4 个文件名（12 → 16 项，仅加文件名、未改其它逻辑）；验收：`node --check` ×5、`node tools/check_static.mjs` PASS(16 JS)、`node --test` 32/32、`tools/probe_viewer_resources.mjs` `ok:true` 且 geos/texs 与上表基线逐项一致（936/45、pj 221/42、zx 179/41、dk 313/44，漂移 0）、35 项旧/新函数 A/B 指纹一致；另将 A/B 脚本沉淀为开发探针 `tools/dev/ab_parts_equiv.mjs` 并在 `tools/README.md` 的 `tools/dev/` 登记（119 → 120，非门禁，需 `--old/--rev` 指向搬迁前旧源） |

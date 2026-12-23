@@ -22,7 +22,7 @@
 | `tools/gen_content_manifest.mjs` | Content 清单生成器（node:vm 读 `station-data.js`）；导出 `buildManifest / writeManifest / loadStations / computeSourceHash / SOURCE_FILES` 供发布/校验复用 |
 | `tools/make_release.mjs` | 交付目录组装：源 Content 清单预检（缺站默认失败，`--allow-demo` 放行）→ robocopy Engine/Content → wer 改名 / licenses 收纳 → 交付 Content `manifest.json` → `Engine/VERSION.txt` → `交付说明.txt` → Engine 隐藏 |
 | `tools/verify_release.mjs` | 交付目录独立校验：Engine、VERSION 字段、manifest schema / 文件 size+sha256 / complete 一致性、≥1 站齐全、app.asar 与源码一致性（可选） |
-| `tools/check_static.mjs` | L0 静态门禁（既有，未改逻辑） |
+| `tools/check_static.mjs` | L0 静态门禁：`JS_FILES` 语法检查（`node --check`，含 `viewer/parts/*`）+ `REQUIRED` 必需路径 + `package.json` 关键字段 + **查看器脚本顺序断言**（`checkViewerScriptOrder()`：去 HTML 注释后按 `<script src="viewer/…">` 出现顺序核对 4 个 parts 各引用一次、都在 `viewer/pf-app.js` 之前、`geo-basic` 先于 `geo-path`/`geo-ladder`、`viewer/three.min.js` 先于全部 parts 且各一次；`?v=` 查询串不参与比较；不做「parts 必须连续」这类过强约束） |
 | `tools/verify_all.mjs` | 一键验收编排：`static → ui → shots → smoke → detail`，写 `artifacts/verify/<date>/result.json`；支持 `--skip-ui / --skip-shots / --skip-detail`（已改用 `tools/lib/harness.mjs`） |
 | `tools/verify_display.mjs` | L3 交互验收（40 项，走 `__dtApp` 公共 API 与稳定 DOM；已改用 harness 的 `launchEdge()`） |
 | `tools/verify_shots.mjs` | L5 视觉基线：无头 Edge 1600×900 抓取 6 关键视图（启动/总览/详情/切站/编辑器工作区/模型库）→ `artifacts/shots/<date>/`；与 `docs/shots/` 基准图做像素差异提示（非硬门禁，顶栏 72px 不参与）；`--update-baseline` 更新基准与 `manifest.json` |
@@ -32,7 +32,8 @@
 | `tools/clean.mjs` | 清理可重建产物（既有） |
 | `docs/shots/` | 视觉基线：6 张 JPEG 基准图 + `manifest.json` + `复核清单.md`（抓取状态、复核要点、差异口径、更新流程） |
 | `test/device-link.test.mjs` | `DeviceLink` 单测（建连超时 / 取消 / socket 身份 / line 分帧 / 拼包 / 64KB / raw / unsolicited / 重连退避 / 手动断开 / sim） |
-| `test/manifest.test.mjs` | 清单生成器单测（loadStations / buildManifest / writeManifest / computeSourceHash） |
+| `test/manifest.test.mjs` | 清单生成器单测（loadStations / buildManifest / writeManifest / computeSourceHash 固定 23 文件 + 缺文件确定性 + `SOURCE_FILES` 口径断言（23 项 / 分组顺序 / 排除 vendor / 每目录至少一项 / 相对路径正斜杠）+ 与 `desktop/main.js` 的漂移守卫） |
+| `test/check-static-order.test.mjs` | `check_static` 查看器脚本顺序断言的**负向验证**：把真实 `tools/check_static.mjs` 复制到临时根 + 最小夹具，覆盖顺序正确放行（含 `?v=` 查询串）、`geo-ladder` 先于 `geo-basic`、parts 排到 `pf-app.js` 之后、缺引用、只写在 HTML 注释里、重复引用、缺 `pf-app.js`、缺 `three.min.js`、`three.min.js` 排在 parts 之后共 8 种情形 |
 | `Content/manifest.json` | 当前源码 Content 清单（生成产物，当前齐全 1 站 WZ-05，缺 5 站） |
 
 ## 契约与口径
@@ -60,7 +61,10 @@
 ### `Engine/VERSION.txt` 与 `sourceHash`
 
 - 字段：`version=`（package.json）、`buildTime=`（ISO）、`commit=`（`git rev-parse --short HEAD`，失败 `unknown`）、`sourceHash=`、`electron=`（`node_modules/electron/package.json` 版本，缺失回退 devDependencies）。
-- `sourceHash` 口径（`computeSourceHash`）：按固定顺序 `index.html → js/app.js → js/comm.js → viewer/pf-app.js → desktop/main.js → desktop/device-link.js`，对每个文件依次 update `相对路径 + '\0'`、文件内容、`'\0'` 后取 sha256（64 位小写 hex）。`desktop/main.js` 开发模式的 `app:info.sourceHash` 用同一算法。
+- `sourceHash` 口径（`computeSourceHash`）：覆盖面＝**全部第一方运行时源文件（23 项）**，按固定顺序
+  `index.html → css/app.css → css/viewer.css → js/app.js → js/comm.js → js/shell.js → js/link.js → 管道程序化建模工具.html → viewer/parts/geo-basic.js → viewer/parts/geo-path.js → viewer/parts/geo-vessel.js → viewer/parts/geo-ladder.js → viewer/pf-app.js → viewer/sky.js → viewer/ui-v1.js → viewer/ui-v2.js → viewer/ui-v3.js → viewer/shot-mode.js → viewer/audit-mode.js → desktop/main.js → desktop/device-link.js → desktop/preload.js → desktop/diag-export.js`
+  （分组口径：入口 html → 样式 → 展示端 js → 编辑器 html → viewer parts → viewer 主程序/增强脚本 → desktop；**排除第三方 vendor** `viewer/three.min.js` / `pako.js` / `utif.js` / `fbx-loader.js`，也不含 `viewer/parts` 之外的新生成物；排序只服务确定性哈希，不要求等于 HTML 加载顺序，后者由 `check_static` 断言）。对每个文件依次 update `相对路径 + '\0'`、文件内容、`'\0'` 后取 sha256（64 位小写 hex）；读不到的文件按空内容参与（不抛异常）。`desktop/main.js` 开发模式的 `app:info.sourceHash` 用同一算法，两处 `SOURCE_FILES` 必须逐项一致（`test/manifest.test.mjs` 有漂移守卫，直接解析 `desktop/main.js` 的字面量与导出清单比对，并断言 23 项、分组顺序、vendor 不入选、每个目录至少一项）。
+- 口径变化影响：`sourceHash` 只在开发模式现算 / 打包时写入 `Engine/VERSION.txt`；改了 `SOURCE_FILES` 后旧的 `VERSION.txt`（含 `dist/win-unpacked` 里的）与新源码不再相等，`verify_release` 的 asar 比对会提示，交付前照常重新 `npm run dist` + `make_release`。
 
 ### 交付目录结构
 
@@ -92,18 +96,18 @@ dist/川渝输气管网数字孪生监控台/
 ## 影响面
 
 - 改 `package.json` scripts / `build.files` → 影响 `npm run verify` 与打包内容（`desktop/crash.html` 必须留在 `desktop/**/*` 白名单内）。
-- 改 `SOURCE_FILES` 或 `computeSourceHash` → 必须同步 `desktop/main.js` 内的同名口径，否则 `VERSION.txt.sourceHash` 与 `app:info.sourceHash` 不一致。
+- 改 `SOURCE_FILES` 或 `computeSourceHash` → 必须同步 `desktop/main.js` 内的同名口径，否则 `VERSION.txt.sourceHash` 与 `app:info.sourceHash` 不一致（`test/manifest.test.mjs` 的漂移守卫会直接判红）。
 - 改 `Content/manifest.json` schema → 同步 `desktop/main.js` `readContentInfo()` 与 `tools/verify_release.mjs`。
 - 改 `test/` → 只影响 `npm run test:unit`（生产构建不打包 `test/`）。
 
 ## 验收点
 
 1. `node tools/check_static.mjs` PASS。
-2. `node --test` 全绿（当前 18 项：device-link 13 + manifest 5）。**注意**：本机 Node v22.23.4 下 `node --test test/`（目录参数）会报 `Cannot find module ...\test`，故 `test:unit` 使用 `node --test`（自动发现 `test/**/*.test.mjs`）。
+2. `node --test` 全绿（2026-12-23 第五轮实测 **64 项 / 64 通过 / 0 失败**，含 `device-link`、`manifest`（固定 23 文件 + 覆盖面口径 + `SOURCE_FILES` 漂移守卫）、`diag-export`、`ipc-export-diag`（7 项，含 smoke 载荷口径）、`check-static-order`（8 项负向）、`shell` 等）。**注意**：本机 Node v22.23.4 下 `node --test test/`（目录参数）会报 `Cannot find module ...\test`，故 `test:unit` 使用 `node --test`（自动发现 `test/**/*.test.mjs`）。
 3. `node tools/gen_content_manifest.mjs` 写出 `Content/manifest.json`：站场 6、齐全 1（WZ-05）、缺包 5（CK-01, NB-02, PJ-03, ZX-04, WP-06）。
 4. `node tools/make_release.mjs`（无 `--allow-demo`）：源 Content 缺站 → exit 1，交付目录 mtime / 文件清单不变（已实测）。
 5. `node tools/verify_release.mjs --dir <交付目录>`：正常交付 PASS（缺站仅告警）；`--strict` 下缺站 / asar 陈旧 → exit 1。
-6. `npm run verify`：static + ui（40 项）+ shots（6 视图）+ smoke + detail 全绿（由主理人执行，避免 Electron 单实例锁冲突）。2026-12-23 第四轮实测：static 1.1 s / ui 18.0 s / shots 25.2 s / smoke 2.9 s / detail 12.3 s，总 60 s；shots 差异提示 0、`pageErrors` 0。
+6. `npm run verify`：static + ui（40 项）+ shots（6 视图）+ smoke + detail 全绿（由主理人执行，避免 Electron 单实例锁冲突）。2026-12-23 第四轮实测：static 1.1 s / ui 18.0 s / shots 25.2 s / smoke 2.9 s / detail 12.3 s，总 60 s；shots 差异提示 0、`pageErrors` 0。**smoke 现含诊断包真机 IPC 往返**：`SMOKE_RESULT.checks.diag = {ok, path(basename), verified, error}`，经 `dt.app.exportDiag({smoke:true, marker:'SMOKE_DIAG'})` 落盘 → 回读校验 → 删除临时文件，失败即入 `out.errors` 并使 `out.ok=false`（即 smoke 步骤会红）。
 7. `npm run verify:shots`：6 视图全部捕获且状态断言通过 → exit 0；像素差异仅写入 `warnings`（`meanPct > 0.35%` 或 `changedPct > 1.5%` 时提示人工复核）。实测二次运行与基准：`01-boot` 0% / `02-overview` 0.13–0.15% / 其余 ≤0.01%。
 
 ## 工具分层（2026-12-23 T-03）
@@ -125,3 +129,5 @@ dist/川渝输气管网数字孪生监控台/
 | 2026-12-23 | 建立本模块文档；新增 `tools/gen_content_manifest.mjs`、`tools/verify_release.mjs`、`test/device-link.test.mjs`、`test/manifest.test.mjs`、`Content/manifest.json`；`tools/make_release.mjs` 增源 Content 清单预检（`--allow-demo`）、交付目录 manifest、`Engine/VERSION.txt`、`交付说明.txt`（保留 robocopy / wer 改名 / licenses / 隐藏 / 启动器行为）；`package.json` 增 `test:unit` / `manifest` / `verify:release`（`test:unit` 用 `node --test` 以适配本机 Node 行为） | backend |
 | 2026-12-23 | 第四轮 T-03：新增 `tools/lib/harness.mjs`，`verify_all.mjs` / `verify_display.mjs` 改用公共 harness（输出结构与 40 项断言不变）；`tools/` 分层：根目录 9 个稳定脚本 + `dev/`（119）+ `assets/`（21）+ `launcher/` + `README.md`；`package.json` 增 `verify:ui` / `verify:shots` | backend |
 | 2026-12-23 | 第四轮 T-05：新增 `tools/verify_shots.mjs` + `docs/shots/`（6 张基准图、`manifest.json`、`复核清单.md`）；纳入 `verify_all` 为 `shots` 步骤（差异仅提示，退出码由捕获与状态断言决定） | backend |
+| 2026-12-23 | 第五轮 smoke 补强：`desktop/main.js` 的 `runSmokeTest()` 增诊断包真机 IPC 往返断言（`dt.app.exportDiag({smoke:true, marker:'SMOKE_DIAG', ts:'fixed'})` → 校验 `path` 在 `logDir()`、basename 合 `diag-YYYYMMDD-HHMMSS(-n)?.json`、文件存在、回读 `smoke/marker` → 删除临时文件），摘要写 `SMOKE_RESULT.checks.diag = {ok, path(basename), verified, error}` 并参与 `out.ok`，失败入 `out.errors`；`test/ipc-export-diag.test.mjs` 6 → 7 项（同口径纯 Node 断言，防 smoke 判定条件漂移）；`node --test` 64 项全绿；**未跑** `npm run verify`（主理人执行） | backend |
+| 2026-12-23 | 第五轮 V-05 收尾：`SOURCE_FILES` 扩到**全部第一方运行时源文件 23 项**（入口 html → 样式 `css/app.css`/`css/viewer.css` → 展示端 `js/app.js|comm|shell|link` → `管道程序化建模工具.html` → `viewer/parts/geo-{basic,path,vessel,ladder}.js` → `viewer/pf-app.js` → `viewer/sky|ui-v1|ui-v2|ui-v3|shot-mode|audit-mode.js` → `desktop/main|device-link|preload|diag-export.js`；**排除** vendor `three.min.js`/`pako.js`/`utif.js`/`fbx-loader.js`），`desktop/main.js` 同步；`test/manifest.test.mjs` 改为固定 23 文件 + 缺文件确定性 + **覆盖面口径断言**（23 项去重 / 分组顺序 / vendor 不入选 / 每目录至少一项 / 相对路径正斜杠）+ 两处 `SOURCE_FILES` **漂移守卫**；`tools/check_static.mjs` 新增 `checkViewerScriptOrder()`（剥 HTML 注释解析 `<script src="viewer/…">` 顺序：4 个 parts 各一次、都在 `pf-app.js` 之前、`geo-basic` 先于 `geo-path`/`geo-ladder`、**`viewer/three.min.js` 各一次且先于全部 parts**，不做 parts 连续约束）；新增 `test/check-static-order.test.mjs` **8 项负向验证**（证明门禁真会红，含 three 缺失/后置）；实测 `npm run check` PASS(16 JS files) / `node --test` 63 项全绿；**未跑** `npm run verify`（主理人执行）；`Content/manifest.json` 与未跟踪 `PJ-03/ZX-04` 包未动，`dist/win-unpacked` 的 `VERSION.txt.sourceHash` 属陈旧值需重新 `npm run dist` | backend |

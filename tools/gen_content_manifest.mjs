@@ -20,8 +20,22 @@ import { fileURLToPath } from 'node:url';
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
 // 源码哈希的固定文件顺序（VERSION.txt.sourceHash 与 app:info 开发模式共用此口径）
+// 覆盖面＝全部第一方运行时源文件（23 项）：入口 html → 样式 → 展示端 js → 编辑器 html →
+// 查看器 parts（按 HTML 加载顺序）→ 查看器主程序/增强脚本 → 主进程/预加载。
+// 不含第三方 vendor（three.min.js / pako.js / utif.js / fbx-loader.js）。
+// 排序只服务确定性哈希，不要求等于 HTML 加载顺序（后者由 tools/check_static.mjs 断言）。
+// 必须与 desktop/main.js 内的 SOURCE_FILES 逐项一致（test/manifest.test.mjs 有漂移守卫）。
 export const SOURCE_FILES = [
-  'index.html', 'js/app.js', 'js/comm.js', 'viewer/pf-app.js', 'desktop/main.js', 'desktop/device-link.js'
+  'index.html',
+  'css/app.css', 'css/viewer.css',
+  'js/app.js', 'js/comm.js', 'js/shell.js', 'js/link.js',
+  '管道程序化建模工具.html',
+  'viewer/parts/geo-basic.js', 'viewer/parts/geo-path.js',
+  'viewer/parts/geo-vessel.js', 'viewer/parts/geo-ladder.js',
+  'viewer/pf-app.js',
+  'viewer/sky.js', 'viewer/ui-v1.js', 'viewer/ui-v2.js', 'viewer/ui-v3.js',
+  'viewer/shot-mode.js', 'viewer/audit-mode.js',
+  'desktop/main.js', 'desktop/device-link.js', 'desktop/preload.js', 'desktop/diag-export.js'
 ];
 
 export function computeSourceHash(root = ROOT) {

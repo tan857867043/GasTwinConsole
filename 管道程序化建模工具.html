@@ -589,6 +589,11 @@
 <script src="viewer/utif.js?v=20261222o"></script>
 <script src="viewer/fbx-loader.js?v=20261222o"></script>
 <script src="viewer/sky.js?v=20261222o"></script>
+<!-- V-05 拆分：pf-app.js 的纯几何工厂（只依赖 THREE 与入参），必须在本页主程序之前同步加载；顺序有依赖：geo-basic → geo-path/geo-ladder -->
+<script src="viewer/parts/geo-basic.js?v=20261222o"></script>
+<script src="viewer/parts/geo-path.js?v=20261222o"></script>
+<script src="viewer/parts/geo-vessel.js?v=20261222o"></script>
+<script src="viewer/parts/geo-ladder.js?v=20261222o"></script>
 <script src="viewer/pf-app.js?v=20261222o"></script>
 
 <script src="viewer/ui-v1.js?v=20261222o"></script>

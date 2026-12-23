@@ -40,52 +40,88 @@
     var btn = $('#menuBtn');
     if (btn) btn.classList.remove('on');
   }
+  /* ---------------- 命令表（唯一分发入口） ----------------
+     菜单点击（data-cmd）、外壳快捷键与脚本调用统一走 runCmd() → resolveCommand() 查表；
+     命令实现只登记在 COMMANDS / DYNAMIC_COMMANDS 中，不再用 if/else 串字符串判断。
+     · 静态命令 COMMANDS[cmd] = { label?, run(app, arg) }
+     · 动态命令 DYNAMIC_COMMANDS.<name> = { prefix, label?, run(app, arg) }（station:<id>）
+     · 行为约定（与拆分前一致）：__dtApp 未就绪或缺成员时静默跳过；纯 DOM 命令走元素 click。
+     占位数据渲染（PLACEHOLDER / renderOverview 等）在本文件下半部分，与命令分发互不依赖。 */
+  function clickEl(sel) { var el = $(sel); if (el) el.click(); return !!el; }
+  function callApp(app, name, arg) {
+    if (app && typeof app[name] === 'function') return arg === undefined ? app[name]() : app[name](arg);
+    return undefined;
+  }
+
+  var COMMANDS = {
+    menu: { label: '设置菜单', run: function () { clickEl('#menuBtn'); } },
+    full: { label: '全屏显示', run: function (app) { callApp(app, 'toggleFullscreen'); } },
+    side: { label: '左侧面板', run: function () { clickEl('#sideToggle'); } },
+    insp: { label: '右侧面板', run: function () { clickEl('#inspToggle'); } },
+    tilt: { label: '2.5D 倾斜沙盘', run: function (app) { callApp(app, 'toggleTilt'); } },
+    hill: { label: '地形起伏', run: function (app) { callApp(app, 'toggleHill'); } },
+    fit: { label: '视角复位（全览）', run: function (app) { callApp(app, 'fitOverview'); } },
+    perf: { label: '性能监视面板', run: function (app) { callApp(app, 'togglePerfHud'); } },
+    link: { label: '通讯链路设置', run: function () { clickEl('#linkPill'); } },
+    linktest: {
+      label: '链路收发测试',
+      run: function () {
+        clickEl('#linkPill');
+        setTimeout(function () { var inp = $('#testPayload'); if (inp) { inp.focus(); inp.select(); } }, 60);
+      }
+    },
+    about: { label: '使用说明与关于', run: function () { clickEl('#aboutBtn'); } },
+    exit: {
+      label: '退出程序',
+      run: function () {
+        var wc = $('#winClose');
+        if (wc && document.body.classList.contains('desktop')) wc.click();
+        else if (global.close) global.close();
+      }
+    },
+    back: { label: '返回管网总览', run: function (app) { callApp(app, 'closeDetail'); } },
+    prev: { label: '上一站', run: function (app) { callApp(app, 'stepStation', -1); } },
+    next: { label: '下一站', run: function (app) { callApp(app, 'stepStation', 1); } }
+  };
+  var DYNAMIC_COMMANDS = {
+    station: {
+      prefix: 'station:',
+      label: '站场切换',
+      run: function (app, arg) { if (arg) callApp(app, 'gotoStation', arg); }
+    }
+  };
+  /* 外壳快捷键 → 命令名（与菜单共用同一张命令表，不单独实现逻辑） */
+  var KEY_COMMANDS = [
+    { match: function (e) { return e.key === 'F1'; }, cmd: 'about' },
+    { match: function (e) { return (e.ctrlKey || e.metaKey) && e.key === '1'; }, cmd: 'side' },
+    { match: function (e) { return (e.ctrlKey || e.metaKey) && e.key === '2'; }, cmd: 'insp' },
+    { match: function (e) { return e.key === 'F10'; }, cmd: 'menu' }
+  ];
+
+  function resolveCommand(cmd) {
+    if (typeof cmd !== 'string' || !cmd) return null;
+    if (Object.prototype.hasOwnProperty.call(COMMANDS, cmd)) return { name: cmd, arg: undefined, entry: COMMANDS[cmd] };
+    var keys = Object.keys(DYNAMIC_COMMANDS);
+    for (var i = 0; i < keys.length; i++) {
+      var d = DYNAMIC_COMMANDS[keys[i]];
+      if (cmd.indexOf(d.prefix) === 0 && cmd.length > d.prefix.length) {
+        return { name: keys[i], arg: cmd.slice(d.prefix.length), entry: d };
+      }
+    }
+    return null;
+  }
   function runCmd(cmd) {
-    if (!cmd) return;
-    if (cmd.indexOf('station:') === 0) {
-      var id = cmd.slice(8);
-      if (global.__dtApp && global.__dtApp.gotoStation) global.__dtApp.gotoStation(id);
-      return;
-    }
-    if (cmd === 'tilt' || cmd === 'hill' || cmd === 'perf' || cmd === 'fit') {
-      var app = global.__dtApp;
-      if (!app) return;
-      if (cmd === 'tilt' && app.toggleTilt) app.toggleTilt();
-      else if (cmd === 'hill' && app.toggleHill) app.toggleHill();
-      else if (cmd === 'perf' && app.togglePerfHud) app.togglePerfHud();
-      else if (cmd === 'fit' && app.fitOverview) app.fitOverview();
-      return;
-    }
-    var map = { side: '#sideToggle', insp: '#inspToggle', link: '#linkPill', about: '#aboutBtn' };
-    if (cmd === 'back' || cmd === 'prev' || cmd === 'next' || cmd === 'full') {
-      var app = global.__dtApp;
-      if (!app) return;
-      if (cmd === 'back' && app.closeDetail) app.closeDetail();
-      else if (cmd === 'prev' && app.stepStation) app.stepStation(-1);
-      else if (cmd === 'next' && app.stepStation) app.stepStation(1);
-      else if (cmd === 'full' && app.toggleFullscreen) app.toggleFullscreen();
-      return;
-    }
-    if (cmd === 'exit') {
-      var wc = $('#winClose');
-      if (wc && document.body.classList.contains('desktop')) wc.click();
-      else if (global.close) global.close();
-      return;
-    }
-    if (cmd === 'linktest') {
-      var pill = $('#linkPill');
-      if (pill) pill.click();
-      setTimeout(function () { var inp = $('#testPayload'); if (inp) { inp.focus(); inp.select(); } }, 60);
-      return;
-    }
-    var el = map[cmd] && $(map[cmd]);
-    if (el) el.click();
+    var hit = resolveCommand(cmd);
+    if (!hit) return false;
+    hit.entry.run(global.__dtApp, hit.arg);
+    return true;
   }
   function fillStationMenu() {
     var box = $('#menuStations');
     if (!box || !global.GAS_DATA) return;
+    var prefix = DYNAMIC_COMMANDS.station.prefix;
     box.innerHTML = GAS_DATA.stations.map(function (s) {
-      return '<button type="button" class="menu-item" data-cmd="station:' + esc(s.id) + '">' +
+      return '<button type="button" class="menu-item" data-cmd="' + esc(prefix + s.id) + '">' +
         '<span><i class="mi-dot ' + esc(s.status) + '"></i>' + esc(s.name) + '</span><kbd>' + esc(s.code) + '</kbd></button>';
     }).join('');
   }
@@ -326,13 +362,12 @@
     }, 1000);
   }
 
-  /* ---------------- 全局快捷键（外壳） ---------------- */
+  /* ---------------- 全局快捷键（外壳，统一走命令表） ---------------- */
   function bindKeys() {
     document.addEventListener('keydown', function (e) {
-      if (e.key === 'F1') { e.preventDefault(); var ab = $('#aboutBtn'); if (ab) ab.click(); return; }
-      if ((e.ctrlKey || e.metaKey) && e.key === '1') { e.preventDefault(); var s = $('#sideToggle'); if (s) s.click(); return; }
-      if ((e.ctrlKey || e.metaKey) && e.key === '2') { e.preventDefault(); var i = $('#inspToggle'); if (i) i.click(); return; }
-      if (e.key === 'F10') { e.preventDefault(); var m = $('#menuBtn'); if (m) m.click(); return; }
+      for (var i = 0; i < KEY_COMMANDS.length; i++) {
+        if (KEY_COMMANDS[i].match(e)) { e.preventDefault(); runCmd(KEY_COMMANDS[i].cmd); return; }
+      }
     });
   }
 
@@ -367,5 +402,13 @@
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);
   else init();
 
-  global.DTShell = { renderProps: renderProps, placeholder: PLACEHOLDER };
+  global.DTShell = { renderProps: renderProps, placeholder: PLACEHOLDER, runCmd: runCmd };
+  // 可单测入口：命令表 / 动态命令 / 快捷键映射 / 解析与分发（不覆盖既有全局）
+  global.__dtShell = {
+    runCmd: runCmd,
+    resolve: resolveCommand,
+    commands: COMMANDS,
+    dynamic: DYNAMIC_COMMANDS,
+    keyCommands: KEY_COMMANDS
+  };
 })(window);

@@ -7,7 +7,7 @@
 
 | 文件 | 层 | npm 命令 | 说明 |
 |---|---|---|---|
-| `check_static.mjs` | L0 静态门禁 | `npm run check` | 关键 JS 语法检查（`node --check`）+ 必需文件/目录 + `package.json` 关键字段 |
+| `check_static.mjs` | L0 静态门禁 | `npm run check` | 关键 JS 语法检查（`node --check`，含 `viewer/parts/*`）+ 必需文件/目录 + `package.json` 关键字段 + 查看器脚本顺序断言（parts 各引用一次、都在 `pf-app.js` 之前、`geo-basic` 先于 `geo-path`/`geo-ladder`、`viewer/three.min.js` 先于全部 parts） |
 | `verify_display.mjs` | L3 交互验收 | （`npm run verify` 内） | 无头 Edge + CDP 走 `window.__dtApp` 公共 API 与稳定 DOM，40 项交互/竞态/通讯/关于面板断言 |
 | `verify_shots.mjs` | L5 视觉基线 | `npm run verify:shots`（`verify` 内） | 抓取 6 个关键视图到 `artifacts/shots/<date>/`，与 `docs/shots/` 基准图做差异提示（非硬门禁）；`--update-baseline` 更新基准；说明见 `docs/shots/复核清单.md` |
 | `verify_all.mjs` | 一键验收编排 | `npm run verify` | 串行：`static → ui → shots → smoke → detail`，写 `artifacts/verify/<date>/result.json`；支持 `--skip-ui / --skip-shots / --skip-detail` |
@@ -26,10 +26,11 @@
 - 新增门禁脚本必须：零第三方依赖、临时数据用 `os.tmpdir()`/临时 userData、运行结束清理、失败给出中文原因、产物写 `artifacts/`。
 - Electron 环境坑：宿主可能注入 `ELECTRON_RUN_AS_NODE=1`，统一用 harness 的 `cleanEnv()`；同一时间只运行一个 Electron 自检实例（单实例锁）。
 
-## `tools/dev/`（开发探针与一次性验证，共 119 个）
+## `tools/dev/`（开发探针与一次性验证，共 120 个）
 
 历史迭代中针对具体问题写的 CDP 探针/截图/对比脚本（`probe_*`、`check_*`、`verify_*`、`shoot_*`、`render_*`、`diag_jank.mjs`、`perf_display.mjs`、`test_dive_math.mjs` 等）。
 
+- `ab_parts_equiv.mjs`（V-05 第一批）：`viewer/parts/geo-*.js` 与搬迁前 `pf-app.js` 原实现的**旧/新等价性 A/B 探针**（Node + `viewer/three.min.js` 核心，不开浏览器；42 个函数/常量、35 项用例，比对返回值/几何/矩阵指纹）。需要搬迁前的旧源：`--old=<path>` > `E:/PY/_v05_backup/pf-app.js.bak` > `git show <--rev>:viewer/pf-app.js`（本批提交后必须用 `--old/--rev` 指向搬迁前版本）。**开发探针，非门禁**；只覆盖非 canvas 函数（`textSprite`/`vesselLabel`/`vesselHLabel`/`mkCapRedPlate`/`mkCapPlateTex` 需 DOM，不在其内）。
 - **不是门禁**，不参与 `npm run verify`；路径/端口/页面结构可能已随迭代失效。
 - 多数脚本直接写死本机绝对路径（`E:/PY/管道建模工具/...`）与固定 CDP 端口（`cdp.mjs` 默认 9344），需要先手工用该端口启动 Edge（`--remote-debugging-port=9344`）或本地静态服务器（部分脚本用 `SRV_PORT` 8936）。`cdp.mjs` 为本目录共用小工具（43 个探针以 `import './cdp.mjs'` 使用，故与探针同目录）。
 - 若要复活某个探针作为常规回归，请改成复用 `tools/lib/harness.mjs` 的 `launchEdge()`，产物写 `artifacts/`，再移到根目录并在本表登记。

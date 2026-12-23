@@ -7,6 +7,7 @@
      · 持有设备通讯链路（DeviceLink：模拟网关 / TCP 直连），通过 IPC 暴露给页面
      · 生产日志（userData/logs/main-YYYY-MM-DD.log，按天 + 5MB 轮转）与崩溃恢复
      · 安全基线：webview 白名单、导航白名单、权限默认拒绝、IPC 参数与调用方校验
+     · 诊断包导出（app:export-diag）：文件名/目录由主进程生成，写 userData/logs/diag-*.json
      · 支持 --smoke-test / --detail-test：启动后自检并截图退出，用于自动化验证
    ========================================================================== */
 'use strict';
@@ -17,6 +18,7 @@ const crypto = require('crypto');
 const { execFileSync } = require('child_process');
 const { pathToFileURL, fileURLToPath } = require('url');
 const { DeviceLink } = require('./device-link');
+const { serializeDiag, writeDiagFile } = require('./diag-export');
 
 const APP_ROOT = path.join(__dirname, '..');
 
@@ -278,8 +280,22 @@ function handleRendererCrash() {
   } catch (e) { log('error', 'load crash.html failed: ' + e.message); }
 }
 
-/* ---------------- 构建信息（打包读 VERSION.txt，开发模式现算） ---------------- */
-const SOURCE_FILES = ['index.html', 'js/app.js', 'js/comm.js', 'viewer/pf-app.js', 'desktop/main.js', 'desktop/device-link.js'];
+/* ---------------- 构建信息（打包读 VERSION.txt，开发模式现算） ----------------
+   SOURCE_FILES＝全部第一方运行时源文件（23 项），顺序口径与 tools/gen_content_manifest.mjs 逐项一致
+   （test/manifest.test.mjs 有漂移守卫）：入口 html → 样式 → 展示端 js → 编辑器 html → viewer parts →
+   查看器主程序/增强脚本 → 主进程/预加载；不含第三方 vendor（three.min.js / pako.js / utif.js / fbx-loader.js）。 */
+const SOURCE_FILES = [
+  'index.html',
+  'css/app.css', 'css/viewer.css',
+  'js/app.js', 'js/comm.js', 'js/shell.js', 'js/link.js',
+  '管道程序化建模工具.html',
+  'viewer/parts/geo-basic.js', 'viewer/parts/geo-path.js',
+  'viewer/parts/geo-vessel.js', 'viewer/parts/geo-ladder.js',
+  'viewer/pf-app.js',
+  'viewer/sky.js', 'viewer/ui-v1.js', 'viewer/ui-v2.js', 'viewer/ui-v3.js',
+  'viewer/shot-mode.js', 'viewer/audit-mode.js',
+  'desktop/main.js', 'desktop/device-link.js', 'desktop/preload.js', 'desktop/diag-export.js'
+];
 let buildInfoCache = null;
 
 function computeSourceHash(root) {
@@ -581,6 +597,31 @@ ipcMain.handle('app:info', (event) => {
   };
 });
 
+/* ---------------- 诊断包导出（S-02 链路面板）----------------
+   边界（硬约束）：
+     · 调用方必须是本项目 file:// 页面（复用 isTrustedSender）
+     · payload 只收对象，写盘内容（UTF-8）≤ 512KB；任何异常都转成 {ok:false,error}，不抛出
+     · 文件名与目录**全部由主进程生成**（userData/logs/diag-YYYYMMDD-HHMMSS.json，同名加 -N 后缀），
+       绝不接受渲染侧传入的路径 / 文件名（纯逻辑在 ./diag-export.js）
+     · 主日志只记文件名与字节数，**不记 payload 内容**（诊断包可能含链路/设备信息） ---------------- */
+ipcMain.handle('app:export-diag', (event, payload) => {
+  try {
+    if (!isTrustedSender(event)) return { ok: false, error: '非法调用' };
+    const s = serializeDiag(payload);
+    if (!s.ok) return { ok: false, error: s.error };
+    const dir = logDir();
+    if (!dir) return { ok: false, error: '日志目录不可用，无法写入诊断包' };
+    try { fs.mkdirSync(dir, { recursive: true }); } catch (e) {}
+    const w = writeDiagFile(dir, s.body, new Date());
+    if (!w.ok) return { ok: false, error: w.error };
+    log('info', '[diag] exported file=' + w.name + ' bytes=' + s.bytes);
+    return { ok: true, path: w.path };
+  } catch (e) {
+    try { log('error', '[diag] export failed: ' + (e && e.message ? e.message : String(e))); } catch (e2) {}
+    return { ok: false, error: '导出诊断包失败' };
+  }
+});
+
 /* ---------------- 安全基线（所有 webContents，含 webview guest） ---------------- */
 app.on('web-contents-created', (_e, contents) => {
   // webview 白名单：只允许承载本项目查看器页，preload 只能是 desktop/viewer-preload.js
@@ -728,14 +769,52 @@ function runSmokeTest() {
         r.viewerReady = !!(window.__dtApp && window.__dtApp.viewerReady && window.__dtApp.viewerReady());
         r.demoLabel = !!document.querySelector('[data-demo-label]');
         r.perf = window.__dtPerf ? window.__dtPerf() : null;
+        // 诊断包真机 IPC 往返（S-02）：渲染端调 dt.app.exportDiag → 主进程写盘；结果由主进程侧校验
+        r.diag = await (async () => { try { return await window.dt.app.exportDiag({ smoke: true, marker: 'SMOKE_DIAG', ts: 'fixed' }); } catch (e) { return { ok: false, error: e.message }; } })();
         return r;
       })()`);
-      out.checks = res;
+      // 诊断包原始返回含绝对路径，不进 SMOKE_RESULT：先取出 diagRes，再改写到浅拷贝上删掉 diag。
+      // 注意：out.checks 不能是 res 的同一引用（delete out.checks.diag 会连带删掉 res.diag，
+      // 曾因此让 smoke 误报「exportDiag 未返回 path」）。
+      const diagRes = res.diag || {};
+      out.checks = Object.assign({}, res);
+      delete out.checks.diag;
+      // 诊断包落盘校验：{ok:true, path} → 路径在 logDir()（hermetic 临时 userData）、文件名合规、
+      // 文件存在且内容可回读（smoke===true / marker==='SMOKE_DIAG'）→ 校验后删除，smoke 不留垃圾文件
+      const diagCheck = { ok: false, path: '', verified: false, error: '' };
+      let diagPath = '';
+      try {
+        const dir = logDir();
+        if (!diagRes.ok || typeof diagRes.path !== 'string' || !diagRes.path) {
+          throw new Error((diagRes && diagRes.error) ? String(diagRes.error) : 'exportDiag 未返回 path');
+        }
+        diagPath = diagRes.path;
+        diagCheck.path = path.basename(diagPath);
+        if (!dir || !samePath(path.dirname(diagPath), dir)) {
+          throw new Error('导出路径不在日志目录：' + path.dirname(diagPath));
+        }
+        if (!/^diag-\d{8}-\d{6}(-\d+)?\.json$/.test(path.basename(diagPath))) {
+          throw new Error('诊断包文件名不合规：' + path.basename(diagPath));
+        }
+        if (!fs.existsSync(diagPath)) throw new Error('诊断包未落盘：' + path.basename(diagPath));
+        const parsed = JSON.parse(fs.readFileSync(diagPath, 'utf8'));
+        if (!parsed || parsed.smoke !== true || parsed.marker !== 'SMOKE_DIAG') {
+          throw new Error('诊断包内容不符（smoke/marker）');
+        }
+        diagCheck.verified = true;
+        diagCheck.ok = true;
+      } catch (e) {
+        diagCheck.error = (e && e.message) ? e.message : String(e);
+        out.errors.push('diag: ' + diagCheck.error);
+      } finally {
+        if (diagPath) { try { fs.rmSync(diagPath, { force: true }); } catch (e2) {} }
+      }
+      out.checks.diag = diagCheck;
       // 瓦片块数随窗口尺寸/缩放变化，不写死具体值；只要求首屏影像与高程层都已真实解码（> 0）
       const tilesOk = !!(res.perf && res.perf.tiles > 0 && res.perf.hillTiles > 0);
       out.ok = !!(res.desktop && res.hasComm && res.stations === 6 && res.link.status === 'connected' &&
         res.reply && res.reply.ok && res.reply.reply === 'ACK PING' && res.bootDone && res.viewerReady &&
-        res.demoLabel && tilesOk && out.errors.length === 0);
+        res.demoLabel && tilesOk && diagCheck.ok && out.errors.length === 0);
       try {
         const img = await wc.capturePage();
         fs.mkdirSync(path.dirname(SMOKE_OUT), { recursive: true });
