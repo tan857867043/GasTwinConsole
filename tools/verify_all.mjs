@@ -1,5 +1,5 @@
-// 一键验收（L0 静态 + L3 交互 + L5 视觉基线 + L2 桌面冒烟 + L2 详情自检）
-// 用法：node tools/verify_all.mjs [--skip-ui] [--skip-shots] [--skip-detail]
+// 一键验收（L0 静态 + L3 交互 + L5 视觉基线 + L2 桌面冒烟 + L2 详情自检 + L4 组合态/交互水准门禁）
+// 用法：node tools/verify_all.mjs [--skip-ui] [--skip-shots] [--skip-detail] [--skip-state] [--skip-perf]
 // 产物：artifacts/verify/<YYYY-MM-DD>/result.json + smoke.png / detail.png（视觉基线截图在 artifacts/shots/<date>/）
 import fs from 'fs';
 import path from 'path';
@@ -10,6 +10,8 @@ const args = process.argv.slice(2);
 const skipUi = args.includes('--skip-ui');
 const skipShots = args.includes('--skip-shots');
 const skipDetail = args.includes('--skip-detail');
+const skipState = args.includes('--skip-state');
+const skipPerf = args.includes('--skip-perf');
 const OUT_DIR = artifactsDir('verify');
 
 const results = [];
@@ -41,6 +43,10 @@ if (electronPath && fs.existsSync(electronPath)) {
   results.push({ label: 'smoke', ok: false, ms: 0, status: -1, parsed: null, tail: 'electron 二进制未安装（node_modules/electron）' });
   if (!skipDetail) results.push({ label: 'detail', ok: false, ms: 0, status: -1, parsed: null, tail: 'electron 二进制未安装' });
 }
+
+// L4 门禁（P0.3）：组合态（相机/粒子/返回地图）+ 交互水准（冷热进站耗时，gate 回归基线档）
+if (!skipState) step('state', NODE, ['tools/verify_state.mjs'], { timeout: 900000 });
+if (!skipPerf) step('perf', NODE, ['tools/verify_perf.mjs'], { timeout: 600000 });
 
 const ok = results.every(r => r.ok);
 const summary = { at: new Date().toISOString(), host: os.hostname(), node: process.version, ok, results };

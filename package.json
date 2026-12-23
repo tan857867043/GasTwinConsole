@@ -21,7 +21,9 @@
     "pack": "electron-builder --dir",
     "dist": "electron-builder --win dir",
     "release": "electron-builder --win dir && node tools/make_release.mjs",
-    "build:release": "node tools/build_release.mjs"
+    "build:release": "node tools/build_release.mjs",
+    "verify:state": "node tools/verify_state.mjs",
+    "verify:perf": "node tools/verify_perf.mjs"
   },
   "devDependencies": {
     "electron": "^45.8.1",
@@ -52,7 +54,10 @@
       "tiles/**/*",
       "station-icons/**/*"
     ],
-    "electronLanguages": ["zh-CN", "en-US"],
+    "electronLanguages": [
+      "zh-CN",
+      "en-US"
+    ],
     "electronFuses": {
       "runAsNode": false,
       "enableNodeOptionsEnvironmentVariable": false,
@@ -65,7 +70,9 @@
       "target": [
         {
           "target": "dir",
-          "arch": ["x64"]
+          "arch": [
+            "x64"
+          ]
         }
       ]
     },

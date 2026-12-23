@@ -1,0 +1,58 @@
+// 交互水准门禁（P0.3 / G-2）：采集冷/热进站耗时并按两档阈值判定。
+// 用法：
+//   node tools/verify_perf.mjs            # gate 档：回归基线（防止体验回退，未达即红）
+//   node tools/verify_perf.mjs --strict   # strict 档：重构计划 §3 交互水准目标（未达即红，用来追踪差距）
+//   node tools/verify_perf.mjs --skip-run # 复用上次 artifacts/_verify_perf.json（不重跑探针）
+// 指标口径（探针实测，与 docs/重构计划 §3.3 一致）：
+//   sceneMs   = 点击站场 → 目标站场景首帧可见/可交互（pf-viewer-switched）
+//   elapsedMs = 点击站场 → 完整呈现（pf-holo-done，含全息过渡与相机推进）
+// 说明：FPS / longtask(50ms) / 渲染资源曲线的采集由 P0.3 的后续项（浏览器侧 PerformanceObserver）补齐，
+// 本脚本只对探针已有且可稳定复现的进站指标做硬判定。
+import fs from 'fs';
+import path from 'path';
+import os from 'os';
+import { ROOT, NODE, artifactsDir, runStep, writeJson } from './lib/harness.mjs';
+
+const args = process.argv.slice(2);
+const strict = args.includes('--strict');
+const skipRun = args.includes('--skip-run');
+const OUT_DIR = artifactsDir('verify_perf');
+const PROBE_OUT = path.join(ROOT, 'artifacts', '_verify_perf.json');
+const STATIONS = 'zx,pj,wz';
+
+if (!skipRun) {
+  console.log('[verify:perf] 运行进站耗时探针（probe_station_load，约 60~90s）…');
+  const r = runStep('probe_station_load', NODE, ['tools/dev/probe_station_load.mjs', '--rounds=1', '--stations=' + STATIONS, '--out=' + PROBE_OUT], { timeout: 420000 });
+  if (!r.ok) { console.log('[verify:perf] 探针执行失败'); console.log(String(r.out || '').split('\n').slice(-12).join('\n')); process.exit(1); }
+}
+if (!fs.existsSync(PROBE_OUT)) { console.log('[verify:perf] 缺少探针输出：' + PROBE_OUT); process.exit(1); }
+const data = JSON.parse(fs.readFileSync(PROBE_OUT, 'utf8'));
+
+// 阈值表：gate 保护既有体验（含本机实测余量），strict 对齐重构计划 §3.1
+const BUDGET = strict
+  ? { cold: { sceneMs: 3000, elapsedMs: 5000 }, hot: { sceneMs: 300, elapsedMs: 3000 } }
+  : { cold: { sceneMs: 11500, elapsedMs: 12500 }, hot: { sceneMs: 4500, elapsedMs: 7000 } };
+
+const rows = [];
+let ok = true;
+for (const st of (data.stations || [])) {
+  for (const rd of (st.rounds || [])) {
+    const cold = !rd.cache;
+    const b = cold ? BUDGET.cold : BUDGET.hot;
+    const sceneMs = rd.sceneMs == null ? Infinity : rd.sceneMs;
+    const elapsedMs = rd.elapsedMs == null ? Infinity : rd.elapsedMs;
+    const pass = !rd.timeout && sceneMs <= b.sceneMs && elapsedMs <= b.elapsedMs;
+    if (!pass) ok = false;
+    rows.push({ station: st.id, phase: cold ? 'cold' : 'hot', sceneMs, elapsedMs, budget: b, pass, source: rd.source, timeout: !!rd.timeout });
+    console.log(`[${pass ? 'PASS' : 'FAIL'}] ${st.id}(${cold ? '冷进站' : '热切'}) 首帧=${sceneMs}ms (≤${b.sceneMs}) 完整=${elapsedMs}ms (≤${b.elapsedMs}) 来源=${rd.source}`);
+  }
+}
+if (!rows.length) { console.log('[verify:perf] 探针输出为空'); ok = false; }
+
+const summary = { at: new Date().toISOString(), host: os.hostname(), mode: strict ? 'strict' : 'gate', ok, rows };
+writeJson(path.join(OUT_DIR, 'result.json'), summary);
+console.log(`[verify:perf] ${ok ? 'ALL PASS' : 'FAILED'}（${strict ? 'strict 目标档' : 'gate 回归基线档'}）→ ${path.relative(ROOT, path.join(OUT_DIR, 'result.json'))}`);
+if (!strict && ok) {
+  console.log('[verify:perf] 提示：gate 档通过仅表示无回退；交互水准目标档请用 --strict 对照 §3.1（当前 strict 未达项见文档）');
+}
+process.exit(ok ? 0 : 1);
