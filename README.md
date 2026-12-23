@@ -19,6 +19,7 @@ npm run release -- --allow-demo   :: 门禁 + 构建 + verify_release --strict +
 - `管道程序化建模工具.html` + `viewer/`：三维查看器（`viewer/pf-app.js` 主体，`viewer/parts/` 几何构建，`viewer/state/` 切站状态机）。
 - `Content/`：发布资源包（`.pkg` JSON + `.glb`/`.res`），经 `tools/gen_content_manifest.mjs` 生成 `manifest.json`。
 - `tools/`：校验、构建、打包脚本；`test/`：单元与契约测试；`docs/`：设计与交付文档。
+- 现场运维见 `docs/运维手册.md`，本轮验收结论见 `docs/验收报告.md`。
 
 ## 演示回退说明
 

@@ -89,7 +89,7 @@
   // 截图导出（exportPNG）会先 render 再 toDataURL，同一任务内可读，无需常开缓冲
   let renderer;
   try {
-    renderer = new T.WebGLRenderer({ antialias: true, preserveDrawingBuffer: false });
+    renderer = new T.WebGLRenderer({ antialias: true, preserveDrawingBuffer: false, powerPreference: 'high-performance' });
   } catch (err) {
     pfFatal('WEBGL_INIT_FAIL', '当前环境无法创建 WebGL 渲染上下文（' + (err && err.message ? err.message : '未知原因') + '）');
     throw err;
@@ -13305,6 +13305,8 @@
     if (!ao.rtScene) return;
     var dpr = renderer.getPixelRatio();
     var fw = Math.max(2, Math.round(w * dpr)), fh = Math.max(2, Math.round(h * dpr));
+    if (ao.fw === fw && ao.fh === fh) return;   // 尺寸/像素比都没变：复用现有 RT，避免重建与清屏
+    ao.fw = fw; ao.fh = fh;
     ao.w = fw; ao.h = fh;
     ao.rtScene.setSize(fw, fh);
     // r149 的 setSize 不会同步深度纹理尺寸，必须手动更新，否则深度采样全错
@@ -13529,6 +13531,8 @@
     if (!post.quad) return;
     var dpr = renderer.getPixelRatio();
     var fw = Math.max(2, Math.round(w * dpr)), fh = Math.max(2, Math.round(h * dpr));
+    if (post.fw === fw && post.fh === fh) return;   // 尺寸/像素比都没变：跳过全部 RT setSize
+    post.fw = fw; post.fh = fh;
     var hw = Math.max(2, fw >> 1), hh = Math.max(2, fh >> 1);
     post.w = w; post.h = h;
     post.rtScene.setSize(fw, fh);
@@ -13853,7 +13857,12 @@
     // 视口变化且用户尚未手动操作时，重新计算当前初始概览取景距离
     try { pfOnViewportResize(); } catch (e) {}
   }
-  window.addEventListener('resize', function () { resize(); try { loopSchedule(); } catch (eWr) {} });
+  var resizeRaf = 0;
+  function onWindowResize() {
+    if (resizeRaf) return;   // 逐事件重建全套 RT 代价高：一帧内多次 resize 合并为一次
+    resizeRaf = requestAnimationFrame(function () { resizeRaf = 0; resize(); try { loopSchedule(); } catch (eWr) {} });
+  }
+  window.addEventListener('resize', onWindowResize);
   var viewerPaused = false;   // 详情关闭时由上层页面通知暂停渲染
   /* 自适应质量 + 降级矩阵（V-03）：帧间隔持续偏高就降档，流畅时逐级恢复；只在 viewer 模式生效，编辑器保持全质量。
    * 档位效果（applyQuality 管像素比/AO/阴影贴图尺寸，postRender 管 SSR/Bloom/FXAA 的 pass 门控，不改写 post.bloomOn / ssr.enabled）：
@@ -13867,6 +13876,7 @@
    *              避免缩放抖动与 RT 资源反复重分配；降档靠像素比 + pass 裁剪拿到主要收益。 */
   var qLevel = 2, qCheck = 0, qFrames = 0, qTime = 0, qLast = 0;
   var qAuto = true;            // 手动 __pfSetQuality(0/1/2) 后置 false（自适应不再改档），'auto' 恢复自适应
+  var qFastWin = 0, qSkipWin = 0;   // 升档需连续 3 个流畅窗口；换档后首窗不计样（滞回/冷却）
   var qShadowSize = 4096;      // 当前档位阴影贴图边长（实际值以 sun.shadow.mapSize 为准，预热期间会临时缩到 256）
   function setShadowQuality(size) {
     var sz = Math.max(256, Math.min(8192, Math.round(+size || 4096)));
@@ -13904,8 +13914,12 @@
     qCheck = now;
     const avg = qTime / qFrames;
     qFrames = 0; qTime = 0;
-    if (avg > 21 && qLevel > 0) { qLevel--; applyQuality(); }
-    else if (avg < 18 && qLevel < 2) { qLevel++; applyQuality(); }
+    if (qSkipWin > 0) { qSkipWin--; qFastWin = 0; return; }
+    if (avg > 21 && qLevel > 0) { qLevel--; qFastWin = 0; qSkipWin = 1; applyQuality(); }
+    else if (avg < 18 && qLevel < 2) {
+      qFastWin++;
+      if (qFastWin >= 3) { qLevel++; qFastWin = 0; qSkipWin = 1; applyQuality(); }
+    } else qFastWin = 0;
   }
   // 画质诊断钩子（V-03）：ssr/bloom/fxaa 返回「当前档位下实际是否生效」——后处理链未启用（编辑器默认）时一律 false
   window.__pfQualityInfo = function () {
@@ -15805,6 +15819,18 @@
     }
   }
 
+  // 发布 GLB 站不含可编辑管段/阀门/设备对象：先回到初始 ST，避免沿用上一站残留字段
+  function resetSTForPublishedGLB() {
+    if (typeof baseST !== 'object' || !baseST) return;
+    Object.keys(ST).forEach(function (k) { delete ST[k]; });
+    Object.keys(baseST).forEach(function (k) {
+      var v = baseST[k];
+      if (k === 'defaults') ST[k] = Object.assign({}, v);
+      else if (Array.isArray(v)) ST[k] = v.slice();
+      else ST[k] = v;
+    });
+    ST.sel = null; ST.drawPts = []; ST.measurePts = [];
+  }
   // 发布数据里的 ui 只回填影响几何/显示的少量字段（不改相机，展示端自己控制镜头）
   function applyViewerUI(ui) {
     if (!ui) return;
@@ -15847,6 +15873,7 @@
             // A-4：新格式优先（schemaVersion=2），直接加载压缩 GLB；失败/缺失自动回退下面 .res 路径
             // __pfForceLegacyRes：资产导出脚本强制走旧 .res 原始场景，避免从成品 GLB 二次导出丢失材质微调/alphaTest。
             if (!window.__pfForceLegacyRes && rec.assets && rec.assets.schemaVersion >= 2) {
+              resetSTForPublishedGLB();
               ST.sel = null; ST.drawPts = [];
               clearMeasure(); clearGroup(checkG);
               var glbOk = await loadStationGLB(sid, rec.assets, abortFn);
