@@ -39,44 +39,54 @@ if (!only || only.includes('camera')) {
   console.log(`[${pass ? 'PASS' : 'FAIL'}] camera (${r.ms} ms)`);
 }
 
-/* 3) 粒子残留：骨架屏收起后不得残留点云/全息粒子 */
+/* 3) 粒子残留：骨架屏收起后不得残留点云/全息粒子
+   口径：全息是非阻塞装饰层（P0.5 / I-3），骨架屏收起瞬间全息可能仍在淡出，
+   故 grace 期（≤2600ms，远大于冷全息 1.6s）内不算残留； grace 之后必须为 off 且点云 inactive。 */
 if (!only || only.includes('holo')) {
   const r = step('holo', NODE, ['tools/dev/probe_holo_preview.mjs'], { timeout: 420000 });
   const out = String(r.out || '');
   const residualActive = /"active":true/.test(out);
-  const residualHolo = /holo=true\/(?!off)/.test(out);
-  const pass = r.ok && /\nOK\s*$/.test(out.trim() + '\nOK') && !residualActive && !residualHolo;
-  check('holo: 骨架屏收起后无点云/全息残留', pass, pass ? '' : (residualActive ? '检测到 active=true 粒子残留' : (residualHolo ? '检测到 holo=true 残留' : '探针未输出 OK')));
+  let lateResidual = null;
+  const re = /^\[(\w+:\w+)\] \+(\d+)ms after skel: holo=(\w+)\/(\w+) prev=(\{.*\})/gm;
+  let m;
+  while ((m = re.exec(out))) {
+    const since = +m[2], holoOn = m[3] === 'true', prev = JSON.parse(m[5]);
+    if (since >= 2600 && (holoOn || (prev.active && prev.target > 0))) { lateResidual = `${m[1]} +${since}ms holo=${m[3]}/${m[4]}`; break; }
+  }
+  const pass = r.ok && /\nOK\s*$/.test(out.trim() + '\nOK') && !residualActive && !lateResidual;
+  check('holo: 骨架屏收起后无点云/全息残留', pass, pass ? '' : (residualActive ? '检测到 active=true 粒子残留' : (lateResidual ? ' grace 期后仍有残留：' + lateResidual : '探针未输出 OK')));
   console.log(`[${pass ? 'PASS' : 'FAIL'}] holo (${r.ms} ms)`);
 }
 
-/* 4) 返回地图：tileFail 不增长、返回途中不产生 z15 过渡请求 */
+/* 4) 返回地图：返回途中 tileFail 不增长、不产生新的 z15 过渡请求
+   口径：进站俯冲本身会到 z16 并合法加载 z15 瓦片；因此基线取「返回动作开始后的首帧采样」，
+   断言整个返回过程（300~5000ms）z15 计数不增长、tileFail 不增长。 */
 if (!only || only.includes('tiles')) {
   const r = step('tiles', NODE, ['tools/dev/probe_back_tiles.mjs'], { timeout: 420000 });
   const out = String(r.out || '');
-  // 解析概览基线
-  const baseLine = /overview-before (\{.*\})/.exec(out.split('\n').find(l => l.startsWith('overview-before')) || '');
-  let base = null;
-  try { base = baseLine ? JSON.parse(baseLine[1]) : null; } catch (e) {}
   const rows = [];
   let m;
   const re = /^r(\d+) (\S+) @(\d+)ms (\{.*\})$/gm;
   while ((m = re.exec(out))) {
     try { rows.push({ r: +m[1], mode: m[2], t: +m[3], d: JSON.parse(m[4]) }); } catch (e) {}
   }
-  let pass = !!base && rows.length > 0 && r.ok;
+  let pass = rows.length >= 5 && r.ok;
   let detail = '';
   if (pass) {
-    const baseFail = base.m.tileFail || 0;
-    const baseZ15 = (base.p.tileByZoom && base.p.tileByZoom['15']) || 0;
-    for (const row of rows) {
-      const tf = row.d.m && row.d.m.tileFail;
-      const z15 = (row.d.p && row.d.p.tileByZoom && row.d.p.tileByZoom['15']) || 0;
-      if (tf > baseFail + 2) { pass = false; detail = `tileFail 增长 ${baseFail}→${tf}（r${row.r} @${row.t}ms）`; break; }
-      if (z15 > baseZ15 + 50) { pass = false; detail = `返回途中请求了 z15 过渡瓦片（${baseZ15}→${z15}，r${row.r} @${row.t}ms）`; break; }
+    const byRound = new Map();
+    for (const row of rows) { if (!byRound.has(row.r)) byRound.set(row.r, []); byRound.get(row.r).push(row); }
+    for (const [round, seq] of byRound) {
+      const first = seq[0].d, firstFail = (first.m && first.m.tileFail) || 0;
+      const firstZ15 = (first.p && first.p.tileByZoom && first.p.tileByZoom['15']) || 0;
+      for (const row of seq.slice(1)) {
+        const tf = (row.d.m && row.d.m.tileFail) || 0;
+        const z15 = (row.d.p && row.d.p.tileByZoom && row.d.p.tileByZoom['15']) || 0;
+        if (tf > firstFail + 2) { pass = false; detail = `r${round} tileFail 增长 ${firstFail}→${tf}（@${row.t}ms）`; break; }
+        if (z15 > firstZ15 + 10) { pass = false; detail = `r${round} 返回途中新增 z15 过渡瓦片（${firstZ15}→${z15}，@${row.t}ms）`; break; }
+      }
+      if (!pass) break;
     }
-  } else if (!base) detail = '未解析到 overview-before 基线';
-  else if (!rows.length) detail = '未解析到采样行';
+  } else detail = '未解析到足够的返回采样行';
   check('tiles: 返回总览后 tileFail 稳定、无 z15 过渡请求', pass, detail);
   console.log(`[${pass ? 'PASS' : 'FAIL'}] tiles (${r.ms} ms)`);
 }

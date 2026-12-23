@@ -3,6 +3,7 @@
 import { spawn } from 'child_process';
 import { createRequire } from 'module';
 import fs from 'fs';
+import os from 'os';
 import path from 'path';
 import { fileURLToPath } from 'url';
 
@@ -26,7 +27,9 @@ const log = (...a) => console.log(...a);
 const out = { at: new Date().toISOString(), runs: [] };
 
 async function boot() {
-  proc = spawn(electronPath, ['.', '--remote-debugging-port=' + PORT], { cwd: ROOT, env, stdio: 'ignore' });
+  const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'pf-holo-probe-'));
+  proc = spawn(electronPath, ['.', '--remote-debugging-port=' + PORT, '--user-data-dir=' + profile], { cwd: ROOT, env, stdio: 'ignore' });
+  proc._profile = profile;
   let tabs = null;
   for (let i = 0; i < 80; i++) {
     try { tabs = await (await fetch(`http://127.0.0.1:${PORT}/json`)).json(); if (tabs && tabs.some(t => t.type === 'page' && /index\.html/.test(t.url || ''))) break; } catch (e) {}
@@ -35,7 +38,7 @@ async function boot() {
   const tab = (tabs || []).find(t => t.type === 'page' && /index\.html/.test(t.url || ''));
   if (!tab) throw new Error('no page target');
   ws = new WebSocket(tab.webSocketDebuggerUrl);
-  await new Promise((res, rej) => { ws.onopen = res; ws.onerror = () => rej(new Error('ws fail')); });
+  await new Promise((res, rej) => { const t = setTimeout(() => rej(new Error('ws connect timeout')), 12000); ws.onopen = () => { clearTimeout(t); res(); }; ws.onerror = () => { clearTimeout(t); rej(new Error('ws fail')); }; });
   ws.onmessage = e => { let m; try { m = JSON.parse(e.data); } catch (err) { return; } if (m.id && pending.has(m.id)) { pending.get(m.id)(m); pending.delete(m.id); } };
   send = (method, params = {}) => new Promise((res, rej) => { const n = ++msgId; pending.set(n, msg => msg.error ? rej(new Error(method + ':' + JSON.stringify(msg.error))) : res(msg)); ws.send(JSON.stringify({ id: n, method, params })); });
   ev = async expr => {
@@ -123,6 +126,7 @@ try {
   try { fs.writeFileSync(path.join(OUTDIR, 'state.json'), JSON.stringify(out, null, 1)); } catch (e) {}
   try { if (ws) ws.close(); } catch (e) {}
   try { if (proc) proc.kill(); } catch (e) {}
+  try { if (proc && proc._profile) fs.rmSync(proc._profile, { recursive: true, force: true }); } catch (e) {}
   await sleep(500);
   process.exit(0);
 }

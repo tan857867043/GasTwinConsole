@@ -134,6 +134,13 @@ async function leakCase() {
   log(`[leak] preloading target=${target}`);
   if (!target) return;
   await ev(`window.__dtApp.gotoStation(${JSON.stringify(target)})`);
+  // 等查看器收到切换指令（postMessage 异步）：避免首帧采在旧站状态上产生假阳性
+  for (let i = 0; i < 40; i++) {
+    const s = await sample();
+    const v = s.w && s.w.view;
+    if ((v && (v.preloading === target || v.cur === target)) || (s.w && s.w.cur === target)) break;
+    await sleep(50);
+  }
   const rec = { station: target, tag: 'leak', samples: [], shots: [] };
   for (let i = 0; i < 8; i++) {
     const s = await sample();

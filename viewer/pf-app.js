@@ -10512,16 +10512,25 @@
   }
 
   /* ---------------- GLB（UE5 / Blender） ---------------- */
-  function exportGLB() {
-    if (!world.children.length && !modelsG.children.length) { hint('还没有构件可导出'); return; }
+  /* A-1：可复用的站场 GLB 打包器（编辑器导出与离线资产提取共用）。
+     opts.keepJpeg=true 时保留原始 JPEG/WebP 字节（不再统一转 PNG），并按字节内容去重贴图。
+     返回 { bytes: Uint8Array, stats: { meshes, materials, textures, triangles, bytes } }。 */
+  function buildStationGLB(opts) {
+    opts = opts || {};
+    if (!world.children.length && !modelsG.children.length) throw new Error('还没有构件可导出');
     try {
       world.updateMatrixWorld(true);
       modelsG.updateMatrixWorld(true);
       const bufferViews = [], accessors = [], materials = [], meshes = [], nodes = [];
       const images = [], textures = [], samplers = [];
-      const matMap = new Map(), texMap = new Map(), imgCache = new Map(), smpMap = new Map();
+      const matMap = new Map(), texMap = new Map(), imgCache = new Map(), smpMap = new Map(), imgDedup = new Map();
       const chunks = [];
-      let byteLen = 0;
+      let byteLen = 0, triCount = 0;
+      function quickHash(u8) {
+        let h = 2166136261;
+        for (let i = 0; i < u8.length; i += Math.max(1, (u8.length >> 7) || 1)) h = Math.imul(h ^ u8[i], 16777619);
+        return u8.length.toString(36) + ':' + (h >>> 0).toString(36);
+      }
 
       function addView(arr, target) {
         const pad = (4 - (byteLen % 4)) % 4;
@@ -10541,7 +10550,7 @@
         accessors.push(a);
         return accessors.length - 1;
       }
-      // 把 three 的贴图（图片/Canvas/DataTexture）统一转成 PNG，写进 GLB
+      // 贴图编码：保留 JPEG/WebP 原始字节（无重编码损失与体积膨胀），其余转 PNG
       function texPng(tex) {
         const img = tex && tex.image;
         if (!img) return null;
@@ -10549,6 +10558,18 @@
         if (imgCache.has(key)) return imgCache.get(key);
         const w = img.width || img.naturalWidth || 0, h = img.height || img.naturalHeight || 0;
         if (!w || !h) return null;
+        // 原始 JPEG/WebP data URL 直接解码复用，避免画布重编码成 PNG（体积可差 3~5 倍）
+        if (opts.keepJpeg !== false && typeof img.src === 'string' && /^data:image\/(jpeg|jpg|webp);base64,/i.test(img.src)) {
+          try {
+            const mt = /^data:(image\/[a-z]+);base64,/i.exec(img.src)[1].toLowerCase();
+            const raw = atob(img.src.slice(img.src.indexOf(',') + 1));
+            const bytes = new Uint8Array(raw.length);
+            for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
+            const rec = { bytes: bytes, w: w, h: h, mime: mt === 'image/jpg' ? 'image/jpeg' : mt };
+            imgCache.set(key, rec);
+            return rec;
+          } catch (eJ) { /* 回退画布 PNG */ }
+        }
         try {
           const c = document.createElement('canvas');
           c.width = w; c.height = h;
@@ -10573,7 +10594,7 @@
           const raw = atob(b64);
           const bytes = new Uint8Array(raw.length);
           for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
-          const rec = { bytes: bytes, w: w, h: h };
+          const rec = { bytes: bytes, w: w, h: h, mime: 'image/png' };
           imgCache.set(key, rec);
           return rec;
         } catch (e) { imgCache.set(key, null); return null; }
@@ -10583,8 +10604,11 @@
         if (texMap.has(tex.uuid)) return texMap.get(tex.uuid);
         const png = texPng(tex);
         if (!png) { texMap.set(tex.uuid, -1); return -1; }
+        const dh = quickHash(png.bytes);
+        const dup = imgDedup.get(dh);
+        if (dup != null) { texMap.set(tex.uuid, dup); return dup; }
         const bv = addView(png.bytes);
-        images.push({ bufferView: bv, mimeType: 'image/png' });
+        images.push({ bufferView: bv, mimeType: png.mime || 'image/png' });
         const ws = tex.wrapS === T.ClampToEdgeWrapping ? 33071 : tex.wrapS === T.MirroredRepeatWrapping ? 33648 : 10497;
         const wt = tex.wrapT === T.ClampToEdgeWrapping ? 33071 : tex.wrapT === T.MirroredRepeatWrapping ? 33648 : 10497;
         const sk = ws + '|' + wt;
@@ -10594,8 +10618,10 @@
           si = samplers.length - 1; smpMap.set(sk, si);
         }
         textures.push({ sampler: si, source: images.length - 1 });
-        texMap.set(tex.uuid, textures.length - 1);
-        return textures.length - 1;
+        const ti = textures.length - 1;
+        imgDedup.set(dh, ti);
+        texMap.set(tex.uuid, ti);
+        return ti;
       }
       function getMat(m, texIndex) {
         const col = (m && m.color) ? m.color : new T.Color(0xcccccc);
@@ -10689,6 +10715,7 @@
           const big = a.count > 65535;
           const iArr = big ? new Uint32Array(a.i) : new Uint16Array(a.i);
           const iAcc = addAccessor(iArr, big ? 5125 : 5123, 'SCALAR', a.i.length, 34963);
+          triCount += Math.floor(a.i.length / 3);
           prims.push({ attributes: attributes, indices: iAcc, material: mi, mode: 4 });
         });
         meshes.push({ name: grp.name || ('Mesh' + meshes.length), primitives: prims });
@@ -10733,12 +10760,20 @@
       dv.setUint32(24 + jsonBytes.length, 0x004E4942, true); // 'BIN'
       out.set(binPadded, 28 + jsonBytes.length);
 
-      downloadData('管道模型.glb', out, 'model/gltf-binary');
-      hint('GLB 已导出：' + meshes.length + ' 个构件节点、' + materials.length + ' 种材质' + (images.length ? '、' + images.length + ' 张贴图' : ''));
+      return { bytes: out, stats: { meshes: meshes.length, materials: materials.length,
+        textures: images.length, triangles: triCount, bytes: out.length, drawCalls: meshes.reduce(function (n, m) { return n + (m.primitives ? m.primitives.length : 0); }, 0) } };
     } catch (err) {
-      hint('GLB 导出失败：' + err.message);
-      console.error(err);
+      console.error('[buildStationGLB]', err);
+      throw err;
     }
+  }
+  function exportGLB() {
+    try {
+      const r = buildStationGLB({ keepJpeg: true });
+      downloadData('管道模型.glb', r.bytes, 'model/gltf-binary');
+      hint('GLB 已导出：' + r.stats.meshes + ' 个构件节点、' + r.stats.materials + ' 种材质' +
+        (r.stats.textures ? '、' + r.stats.textures + ' 张贴图' : ''));
+    } catch (err) { hint('GLB 导出失败：' + err.message); }
   }
 
   /* ---------------- PNG 截图 ---------------- */
@@ -11591,6 +11626,41 @@
       finally { pubSyncBusy = false; try { renderPubUI(); } catch (e) {} }
     })();
   }
+  // A-2 发布体检：不编码二进制，直接按场景统计几何/贴图/draw call，超预算给出明确告警
+  function pubHealthCheck() {
+    let meshes = 0, triangles = 0, drawCalls = 0, geoBytes = 0, texBytes = 0, maxTex = 0;
+    const texSeen = new Set();
+    [world, modelsG].forEach(root => {
+      if (!root) return;
+      root.traverse(o => {
+        if (!o.isMesh || !o.geometry || !o.geometry.attributes || !o.geometry.attributes.position) return;
+        meshes++;
+        const g = o.geometry, pos = g.attributes.position;
+        const tris = g.index ? Math.floor(g.index.count / 3) : Math.floor(pos.count / 3);
+        triangles += tris;
+        Object.keys(g.attributes).forEach(k => { geoBytes += (g.attributes[k].array || {}).byteLength || 0; });
+        if (g.index) geoBytes += g.index.array.byteLength || 0;
+        const mats = Array.isArray(o.material) ? o.material : [o.material];
+        drawCalls += (g.groups && g.groups.length ? g.groups.length : 1) * (Array.isArray(o.material) ? 1 : 1);
+        mats.forEach(m => {
+          const t = m && m.map && m.map.image;
+          if (!t || texSeen.has(m.map.uuid)) return;
+          texSeen.add(m.map.uuid);
+          const w = t.width || t.naturalWidth || 0, h = t.height || t.naturalHeight || 0;
+          maxTex = Math.max(maxTex, w, h);
+          texBytes += (typeof t.src === 'string' && t.src.length > 64) ? Math.round(t.src.length * 0.75) : w * h * 4;
+        });
+      });
+    });
+    // 估算 GLB 原始字节（几何 + 唯一贴图；实际发布还会经离线 meshopt/WebP 压缩）
+    const bytes = geoBytes + texBytes;
+    const alerts = [];
+    if (bytes > 15 * 1024 * 1024) alerts.push('估算体积 ' + (bytes / 1048576).toFixed(1) + 'MB 超 15MB 预算');
+    if (drawCalls > 120) alerts.push('draw call ' + drawCalls + ' 超 120 预算');
+    if (maxTex > 2048) alerts.push('贴图最大边 ' + maxTex + 'px 超 2K 预算');
+    return { meshes, triangles, drawCalls, textures: texSeen.size, maxTex, bytes, alerts };
+  }
+
   function renderPubUI() {
     const sel = el('pubStation');
     if (!sel) return;
@@ -11616,6 +11686,14 @@
           (cur && cur.station ? '当前项目归属站场「' + sname + '」，保存后自动写入 Content/' + pubStationCode(cur.station) + '.pkg' : '当前项目还没有选择「所属站场」，选好后才会自动同步') +
           (last ? '（上次写入 ' + new Date(last).toLocaleString('zh-CN', { hour12: false }) + '）' : '') + '。';
       }
+    }
+    // A-2 发布体检告警：超预算时在发布提示区直接可见，不静默通过
+    const tip2 = el('pubTip');
+    if (tip2 && world && (world.children.length || (modelsG && modelsG.children.length))) {
+      try {
+        const h = pubHealthCheck();
+        if (h.alerts.length) tip2.textContent += ' ⚠ 发布体检：' + h.alerts.join('；') + '（建议合材质/降贴图尺寸后发布）。';
+      } catch (eH) {}
     }
   }
 
@@ -13946,7 +14024,7 @@
   // 页面重新可见时恢复主循环（隐藏期间 rAF 停调度；viewer 暂停中由 loopPausedNow 拦截）
   document.addEventListener('visibilitychange', function () { if (!document.hidden) { try { loopSchedule(); } catch (e) {} } });
   envMarkDirty();
-  window.PF = { T: T, ST: ST, DEV_NOZ: DEV_NOZ, AUTO_NOZ: AUTO_NOZ, rebuild: rebuild, finishDraw: finishDraw, setMode: setMode, nid: nid, world: world, modelsG: modelsG, buildPath: buildPath, cam: cam, applyCam: applyCam, camera: camera, renderer: renderer, handlesG: handlesG, grid: grid, checkG: checkG, exportGLB: exportGLB, exportDXF: exportDXF, exportBOM: exportBOM, buildBOM: buildBOM, collectStats: collectStats, exportPNG: exportPNG, applyState: applyState, applyUI: applyUI, serialize: serialize, uiState: uiState, switchTab: switchTab, checkConnections: checkConnections, doUndo: doUndo, doRedo: doRedo, bgG: bgG, showProps: showProps, setSel: setSel, placeValve: placeValve, placeFlange: placeFlange, pushUndo: pushUndo, demo: demo, demoScene: demoScene, demoOld: demoOld, pick: pick, pickLoose: pickLoose, importModelFile: fbxImportFile, addModel: fbxAddModel, restoreModels: fbxRestoreModels, focusModel: fbxFocus, deleteModel: fbxDelete, reloadModelTex: fbxReloadTex, addTexFiles: fbxAddTexFiles, PROJ: PROJ, projList: projRead, projEnsure: projEnsure, projSwitch: projSwitch, projCreate: projCreate, projDuplicate: projDuplicate, projRename: projRename, projDelete: projDelete, projSaveCurrent: projSaveCurrent, projRead: projRead, projWrite: projWrite, projExport: projExport, projImport: projImport, publishStation: publishStation, pickPubDir: pickPubDir, renderPubUI: renderPubUI, makePreview: makeScenePreview, pubSetDir: function (h, perm) { setPubDirState(h, perm || 'granted'); }, pubState: function () { return { dir: PUB_DIR ? PUB_DIR.name : '', perm: PUB_DIR_PERM }; }, renderProjUI: renderProjUI, valveMesh: valveMesh, valveThumb: valveThumb, applyWorldUV: applyWorldUV, worldUVGeo: worldUVGeo, UV_TILE: UV_TILE, UV_TEX: UV_TEX, MAT: MAT, valveBodyRadius: valveBodyRadius, ladderMesh: ladderMesh };
+  window.PF = { T: T, ST: ST, DEV_NOZ: DEV_NOZ, AUTO_NOZ: AUTO_NOZ, rebuild: rebuild, finishDraw: finishDraw, setMode: setMode, nid: nid, world: world, modelsG: modelsG, buildPath: buildPath, cam: cam, applyCam: applyCam, camera: camera, renderer: renderer, handlesG: handlesG, grid: grid, checkG: checkG, exportGLB: exportGLB, buildStationGLB: buildStationGLB, pubHealthCheck: pubHealthCheck, exportDXF: exportDXF, exportBOM: exportBOM, buildBOM: buildBOM, collectStats: collectStats, exportPNG: exportPNG, applyState: applyState, applyUI: applyUI, serialize: serialize, uiState: uiState, switchTab: switchTab, checkConnections: checkConnections, doUndo: doUndo, doRedo: doRedo, bgG: bgG, showProps: showProps, setSel: setSel, placeValve: placeValve, placeFlange: placeFlange, pushUndo: pushUndo, demo: demo, demoScene: demoScene, demoOld: demoOld, pick: pick, pickLoose: pickLoose, importModelFile: fbxImportFile, addModel: fbxAddModel, restoreModels: fbxRestoreModels, focusModel: fbxFocus, deleteModel: fbxDelete, reloadModelTex: fbxReloadTex, addTexFiles: fbxAddTexFiles, PROJ: PROJ, projList: projRead, projEnsure: projEnsure, projSwitch: projSwitch, projCreate: projCreate, projDuplicate: projDuplicate, projRename: projRename, projDelete: projDelete, projSaveCurrent: projSaveCurrent, projRead: projRead, projWrite: projWrite, projExport: projExport, projImport: projImport, publishStation: publishStation, pickPubDir: pickPubDir, renderPubUI: renderPubUI, makePreview: makeScenePreview, pubSetDir: function (h, perm) { setPubDirState(h, perm || 'granted'); }, pubState: function () { return { dir: PUB_DIR ? PUB_DIR.name : '', perm: PUB_DIR_PERM }; }, renderProjUI: renderProjUI, valveMesh: valveMesh, valveThumb: valveThumb, applyWorldUV: applyWorldUV, worldUVGeo: worldUVGeo, UV_TILE: UV_TILE, UV_TEX: UV_TEX, MAT: MAT, valveBodyRadius: valveBodyRadius, ladderMesh: ladderMesh };
   /* ---------------- 受保护的 GPU 资源释放入口（V-02） ----------------
      幂等：重复调用返回 false。只释放渲染器与后期/环境 RT；调用方负责页面生命周期（pagehide / 宿主销毁）。
      编辑器正常刷新与截图导出（exportPNG 同步 render→toDataURL）不经过这里，不受影响。 */
