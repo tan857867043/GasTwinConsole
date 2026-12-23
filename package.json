@@ -27,6 +27,7 @@
     "verify:perf": "node tools/verify_perf.mjs",
     "verify:responsive": "node tools/verify_responsive.mjs",
     "soak": "node tools/soak.mjs",
+    "drill:recovery": "node tools/drill_release_recovery.mjs",
     "licenses": "node tools/gen_licenses.mjs"
   },
   "devDependencies": {
