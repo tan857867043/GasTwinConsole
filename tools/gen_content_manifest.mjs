@@ -83,8 +83,12 @@ function scanFile(dir, fileName) {
 export function buildManifest(contentDir, stationsOverride) {
   const dir = path.resolve(contentDir);
   const stations = Array.isArray(stationsOverride) ? stationsOverride : loadStations();
+  // A-5：保留离线压缩产物索引（assets 段），避免发行构建重写 manifest.json 时丢失 GLB 哈希/预算
+  let prevAssets = null;
+  try { prevAssets = JSON.parse(fs.readFileSync(path.join(dir, 'manifest.json'), 'utf8')).assets || null; } catch (e) {}
   const entries = [];
   const missing = [];
+  let hasGlb = false;
   for (const st of stations) {
     const code = String((st && st.code) || '').trim();
     if (!code || !SAFE_NAME.test(code)) {
@@ -96,11 +100,15 @@ export function buildManifest(contentDir, stationsOverride) {
     }
     const pkg = scanFile(dir, code + '.pkg');
     const res = scanFile(dir, code + '.res');
+    const glb = scanFile(dir, code + '.glb');
+    if (glb) hasGlb = true;
     const complete = !!(pkg && res);
-    entries.push({ code, complete, pkg, res });
+    entries.push(glb ? { code, complete, pkg, res, glb } : { code, complete, pkg, res });
     if (!complete) missing.push(code);
   }
-  return { schemaVersion: 1, generatedAt: new Date().toISOString(), stations: entries, missing };
+  const out = { schemaVersion: hasGlb ? 2 : 1, generatedAt: new Date().toISOString(), stations: entries, missing };
+  if (hasGlb && prevAssets) out.assets = prevAssets;
+  return out;
 }
 
 export function writeManifest(contentDir, manifest) {
