@@ -15,6 +15,8 @@ async function main() {
   // 等待启动预加载与加载界面淡出完成（无头环境较慢，最多等 30s）
   await wait("!!(window.__dtApp && window.__dtApp.bootDone && window.__dtApp.bootDone() && !document.getElementById('bootScreen'))", 30000);
   await sleep(1800); // 开场总览动画结束
+  // 三维引擎在首屏之后空闲预载
+  await wait("!!(window.__dtApp && window.__dtApp.viewerReady && window.__dtApp.viewerReady())", 20000);
 
   // 0. 启动
   check('启动加载界面已结束并移除', await ev("!document.getElementById('bootScreen')"));

@@ -238,8 +238,11 @@
     var cs = getComputedStyle(document.documentElement);
     var sideW = parseFloat(cs.getPropertyValue('--side-w')) || 292;
     var inspW = parseFloat(cs.getPropertyValue('--insp-w')) || 326;
-    var padL = W > 900 ? Math.max(340, sideW + 48) : 60;
-    var padR = W > 900 ? Math.max(340, inspW + 48) : 60;
+    // 面板收起后不再预留其宽度，总览站点可居中铺满可用画面
+    var sideOpen = !(document.getElementById('side') || { classList: { contains: function () { return false; } } }).classList.contains('collapsed');
+    var inspOpen = !(document.getElementById('inspector') || { classList: { contains: function () { return false; } } }).classList.contains('collapsed');
+    var padL = sideOpen ? (W > 900 ? Math.max(340, sideW + 48) : 60) : 72;
+    var padR = inspOpen ? (W > 900 ? Math.max(340, inspW + 48) : 60) : 72;
     var safeL = padL, safeR = Math.max(padL + 160, W - padR);
     // 工作区铺满全屏、标题栏悬浮其上：顶部安全线要再让出标题栏高度
     var headH = parseFloat(cs.getPropertyValue('--head-h')) || 80;
@@ -360,6 +363,19 @@
       cancelIntro();
       refitOverview(false);
     }
+  }
+
+  var chromeRefitRaf = 0;
+  // 面板显隐 / 分隔条拖拽只改变安全区，不改变 mapView 尺寸；总览态下按新安全区重新取景
+  function onChromeLayoutChange() {
+    if (chromeRefitRaf) return;
+    chromeRefitRaf = requestAnimationFrame(function () {
+      chromeRefitRaf = 0;
+      if (!detailOpen && isAtOverview()) {
+        cancelIntro();
+        refitOverview(false);
+      }
+    });
   }
 
   /* ======================= 底图瓦片 ======================= */
@@ -2670,6 +2686,7 @@
     sideEl.classList.toggle('collapsed', collapsed);
     var btn = $('#sideToggle');
     if (btn) { btn.classList.toggle('on', !collapsed); btn.title = collapsed ? '展开站场导航' : '收起站场导航'; }
+    onChromeLayoutChange();
   }
   $('#sideToggle').addEventListener('click', function () { toggleSide(); });
 
@@ -3022,6 +3039,7 @@
       toggleFullscreen: toggleFullscreen,
       setFilter: setFilter,
       toggleSide: toggleSide,
+      onChromeLayoutChange: onChromeLayoutChange,
       isDetailOpen: function () { return detailOpen; },
       navState: navState,
       navLog: function () { return navMachine ? navMachine.getLog() : []; },

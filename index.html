@@ -2,7 +2,7 @@
 <html lang="zh-CN">
 <head>
 <!-- CSP：内联启动脚本按内容 sha256 白名单（改内联脚本必须重算 hash）；样式允许内联（启动界面关键 CSS + 大量 style 属性）；gt-res: 供查看器资源协议；ws/wss 保留给网页端设备链路（已登记风险，桌面端走主进程 IPC） -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-JHNraGuOulrY+XbA3Kdhic4QXMe5zwhXQ648HSovjAI='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: gt-res:; media-src 'self' blob:; font-src 'self' data:; connect-src 'self' gt-res: ws: wss:; worker-src 'self' blob:; frame-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-cubbQ68NJSKNAGEsgEOn872YqenOad5/1DNnDj3Qlsc='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: gt-res:; media-src 'self' blob:; font-src 'self' data:; connect-src 'self' gt-res: ws: wss:; worker-src 'self' blob:; frame-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>川渝输气管网 · 数字孪生监控台</title>
@@ -530,7 +530,7 @@ html, body { margin: 0; background: #040e1f; }
 <script>
 (function () {
   'use strict';
-  var SCRIPTS = ['station-data.js', 'js/vendor/pako.js', 'basemap-data.js',
+  var SCRIPTS = ['station-data.js', 'basemap-data.js',
     'admin-data.js', 'js/comm.js', 'js/link.js', 'js/state/map-nav.js', 'js/tiles/scheduler.js', 'js/app.js', 'js/shell.js'];
   var boot = document.getElementById('bootScreen');
   var bar = document.getElementById('bootBar');
@@ -605,18 +605,8 @@ html, body { margin: 0; background: #040e1f; }
       return window.__dtBoot.preload(function (frac) {
         setProgress(20 + frac * 42);
       });
-    // 4. 预加载三维引擎：解析期间主线程会有一次较长占用，
-    //    进度条切到合成线程驱动的滑动动画，界面视觉上保持流动不冻结
+    // 4. 首屏渲染（整块底图进离屏缓存 + 主画布首帧），不再等待三维引擎
     }).then(function () {
-      trackEl.classList.add('indet');
-      pctWrap.classList.add('hold');
-      return yieldFrame().then(yieldFrame);
-    }).then(function () {
-      return window.__dtBoot.viewer(9000);
-    // 5. 首屏渲染（整块底图进离屏缓存 + 主画布首帧）
-    }).then(function () {
-      trackEl.classList.remove('indet');
-      pctWrap.classList.remove('hold');
       setProgress(97);
       return yieldFrame();
     }).then(function () {
@@ -639,6 +629,11 @@ html, body { margin: 0; background: #040e1f; }
       boot.classList.add('done');
       window.__dtBoot.intro();   // 加载界面淡出的同时开始开场动画
       setTimeout(function () { if (boot && boot.parentNode) boot.parentNode.removeChild(boot); }, 360);
+      // 5. 三维引擎空闲后台预载：不占首屏启动关键路径，进入站场前通常已完成
+      setTimeout(function () {
+        var idle = window.requestIdleCallback || function (fn) { return setTimeout(fn, 60); };
+        idle(function () { window.__dtBoot.viewer(9000); }, { timeout: 2500 });
+      }, 420);
     }).catch(function (err) {
       fail(err && err.message ? err.message : String(err));
     });

@@ -194,6 +194,10 @@
     });
   }
 
+  function notifyChromeLayout() {
+    if (window.__dtApp && window.__dtApp.onChromeLayoutChange) window.__dtApp.onChromeLayoutChange();
+  }
+
   /* ---------------- 分隔条拖拽 ---------------- */
   function bindSplitters() {
     $$('.splitter').forEach(function (sp) {
@@ -212,6 +216,7 @@
         function move(ev) {
           var w = Math.max(min, Math.min(max, start + sign * (ev.clientX - x0)));
           document.documentElement.style.setProperty(varName, Math.round(w) + 'px');
+          notifyChromeLayout();
         }
         function up() {
           sp.classList.remove('drag');
@@ -225,6 +230,7 @@
       });
       sp.addEventListener('dblclick', function () {
         document.documentElement.style.removeProperty(sp.dataset.var);
+        notifyChromeLayout();
       });
     });
   }
@@ -236,6 +242,7 @@
       btn.addEventListener('click', function () {
         var off = insp.classList.toggle('collapsed');
         btn.classList.toggle('on', !off);
+        notifyChromeLayout();
       });
     }
   }
