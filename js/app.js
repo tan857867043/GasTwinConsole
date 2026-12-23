@@ -810,8 +810,10 @@
     var z = view.zoom + (tilted ? Math.log2(tiltMaxScale()) : 0);
     return Math.max(9, Math.min(12, Math.round(z)));
   }
-  function drawTiles() {
-    var zi = tileZoom();
+  function drawTiles(ziOverride) {
+    // renderBase 会临时把 W/H 扩成离屏缓存尺寸；瓦片层级必须按真实视口计算，
+    // 否则倾斜补偿系数随缓存高度变大，选层偏高并在返回总览时产生多余的过渡层请求。
+    var zi = ziOverride || tileZoom();
     var s = Math.pow(2, view.zoom - zi);
     var c = project(view.lon, view.lat, zi);
     var left = c.x - (W / 2) / s, top = c.y - (H / 2) / s;
@@ -1335,11 +1337,12 @@
     if (baseCv.width !== pw || baseCv.height !== ph) { baseCv.width = pw; baseCv.height = ph; }
     baseLon = view.lon; baseLat = view.lat; baseZoom = view.zoom;
     var mainCtx = ctx, oldW = W, oldH = H;
+    var baseZi = tileZoom();
     ctx = baseCtx; W = cw; H = ch;
     ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
     try {
       drawBase();
-      drawTiles();
+      drawTiles(baseZi);
       drawHill();
       drawGeoBase();
       drawGeoLabels();
