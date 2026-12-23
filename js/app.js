@@ -376,7 +376,7 @@
     while (tiles.size - failCached > TILE_CACHE_MAX) {
       var victim = null;
       var it = tiles.keys();
-      for (var r = it.next(); !r.done; r = r.next()) {
+      for (var r = it.next(); !r.done; r = it.next()) {
         var t = tiles.get(r.value);
         if (t && !t.fail && !visKeys.has(r.value)) { victim = r.value; break; }
       }

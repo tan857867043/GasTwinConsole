@@ -13614,13 +13614,15 @@
   var pfPreview = { pts: null, mat: null, pivot: null, opacity: 0, target: 0, baseSize: 0.4, token: 0, last: 0,
     userMoved: false, yMin: 0, yMax: 1, floatAmp: 0.05, n: 0,
     holo: 0, holoTarget: 0 };   // 点云预览状态（首帧 loop 同步执行前就要就绪）；userMoved=等待期用户是否手动动过镜头
-  // 让出主线程一帧：先等 rAF（主循环渲染一帧、处理输入事件），再排一个宏任务，保证真正画过一帧后继续
+  // 让出主线程一帧：先等 rAF（主循环渲染一帧、处理输入事件），再排一个宏任务，保证真正画过一帧后继续。
+  // 兜底 20ms：WebView 未显示/后台节流时 rAF 可能长时间不回调，旧值 80ms 会让分片预热退化成每片空等 80ms
+  // （ZX-04 有 43 个材质分片 → 预热被拖到 ~4s，模型迟迟不出现）。
   window.__pfNextPaint = function (cb) {
     var done = false;
     var fin = function () { if (!done) { done = true; cb(); } };
     try { loopSchedule(); } catch (e0) {}   // 主循环可能处于停 rAF 状态（暂停/隐藏）：先确保恢复再等帧
     requestAnimationFrame(function () { setTimeout(fin, 0); });
-    setTimeout(fin, 80);
+    setTimeout(fin, 20);
   };
   function loop(now) {
     loopRaf = 0;
@@ -15418,7 +15420,9 @@
     var preloadActive = null;         // 当前正在后台构建的站 { id, gen, done, built, builtP }，用户进入时复用其构建 Promise
     var stationLRU = [];              // 最近使用顺序（淘汰非当前站时按最久未用）
     var PF_CACHE_BUDGET = 6;          // 常驻缓存站点数上限（可通过 PF.setCacheBudget 调整；仅淘汰非当前站点）
-    var PF_CACHE_BYTES = 360 * 1024 * 1024;   // 粗算字节上限：几何按属性字节、贴图按 RGBA+mipmap 估（同一贴图/几何只算一次）
+    var PF_CACHE_BYTES = 768 * 1024 * 1024;   // 粗算字节上限：几何按属性字节、贴图按 RGBA+mipmap 估（同一贴图/几何只算一次）
+    // 实测三站外部模型（ZX-04≈254MB / WZ-05≈94MB / PJ-03≈10MB）已占 ~358MB，360MB 旧预算会让常驻站互相淘汰、
+    // 每次进站重新解包 20~70MB 资源包；预算需容纳全部 6 站（含演示站）且留余量。
     // 按站数限缓存对模型体量差异无感（一个 300MB 的站抵十个轻站），这里同时按估算字节数淘汰
     function estimateBytes(w, m) {
       var bytes = 0;

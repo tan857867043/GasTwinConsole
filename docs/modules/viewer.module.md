@@ -113,12 +113,12 @@
 |---|---|
 | `__pfQualityInfo()` | 可 JSON 序列化：`{level, auto, dpr, ao, ssr, bloom, fxaa, shadow, post, running, paused, holo}`；`ssr/bloom/fxaa` 是"当前档位下实际是否生效"（后处理链关闭时为 `false`），`shadow` 为 `sun.shadow.mapSize.x` |
 | `__pfSetQuality(lvl)` | `0/1/2` 手动锁定档位（`auto=false`，自适应不再改档并立即应用）；`'auto'` 恢复自适应；返回 `__pfQualityInfo()` |
-| `__pfNextPaint(cb)` | 让出一帧再回调（先 `loopSchedule()` 确保有帧可画，rAF 后宏任务；80ms 超时兜底） |
+| `__pfNextPaint(cb)` | 让出一帧再回调（先 `loopSchedule()` 确保有帧可画，rAF 后宏任务；20ms 超时兜底） |
 | `__pfSetPost` / `__pfPostDbg` / `__pfSetBloom` / `__pfSetSSR` / `__pfSSRDebug` / `__pfSetSSRStrength` | 既有后处理与 SSR 开关/诊断（保持兼容，语义不变） |
 | `__pfSetAO` / `__pfAOTune` / `__pfAODbg` / `__pfAODebug` / `__pfSetAOStrength` | 既有 AO 开关/调参/诊断 |
 | `__pfEnvRefresh` | 立即重拍环境反射 |
 | `__pfTheme(mode)` | 主题切换（`light/dark/real/deepday`） |
-| `PF.setCacheBudget(n, bytes)` / `PF.cacheStats()` | 站场缓存预算（默认 6 站 / 360MB）与统计 |
+| `PF.setCacheBudget(n, bytes)` / `PF.cacheStats()` | 站场缓存预算（默认 6 站 / 768MB）与统计 |
 | `PF.dispose()` | 受保护释放入口（见上） |
 
 ## 影响面
@@ -176,4 +176,5 @@ node --test                               # 单测（本项目 T-02）
 | 日期 | 提交 | 变更 |
 |---|---|---|
 | 2026-12-23 | （V-02/V-03，第三轮已提交 f485b79） | 统一资源归属释放 `disposeOwnedTree`（`clearGroup`/`removeWorldSel`/`disposeStationCache`/`discardBuildGroups`/`PF.dispose` + `pagehide`）；画质降级矩阵（dpr/AO/SSR/Bloom/FXAA/阴影分档 + `postRender` 门控 + `setShadowQuality`）；主循环 `loopSchedule/loopStop`（暂停/隐藏停 rAF）；环境反射重拍节流 800ms→2000ms；诊断钩子 `__pfQualityInfo`/`__pfSetQuality`；新增验收探针 `tools/probe_viewer_resources.mjs`；新增本模块文档 |
-| 2026-12-23 | （V-05 第一批） | `pf-app.js` 纯搬迁第一批：新增 `viewer/parts/geo-basic.js`/`geo-path.js`/`geo-vessel.js`/`geo-ladder.js`（导出 47 个自包含纯几何工厂，挂 `window.PF_PARTS.<key>`），`pf-app.js` 顶部加同名解构绑定、删除原 18 个代码块（985 行），`pf-app.js` 17,397 → 16,445 行；**`管道程序化建模工具.html`**：在 `sky.js` 与 `pf-app.js` 之间插入 4 个 `<script>`（顺序 `geo-basic → geo-path → geo-vessel → geo-ladder`）；**`tools/check_static.mjs`（MOD-BUILD 侧同步）**：`JS_FILES` 增加这 4 个文件名（12 → 16 项，仅加文件名、未改其它逻辑）；验收：`node --check` ×5、`node tools/check_static.mjs` PASS(16 JS)、`node --test` 32/32、`tools/probe_viewer_resources.mjs` `ok:true` 且 geos/texs 与上表基线逐项一致（936/45、pj 221/42、zx 179/41、dk 313/44，漂移 0）、35 项旧/新函数 A/B 指纹一致；另将 A/B 脚本沉淀为开发探针 `tools/dev/ab_parts_equiv.mjs` 并在 `tools/README.md` 的 `tools/dev/` 登记（119 → 120，非门禁，需 `--old/--rev` 指向搬迁前旧源） |
+| 2026-12-23 | 修复外部模型站加载不稳定 | 站场缓存字节预算 360MB→768MB：实测三站外部模型（ZX-04 / WZ-05 / PJ-03）合计已占 ~358MB（若计入演示站共 ~718MB），旧预算下常驻站互相淘汰，进站反复重解 20~70MB 资源包；`__pfNextPaint` 兜底 80ms→20ms（WebView 未显示/后台节流时 rAF 不回调，分片预热每片空等 80ms，ZX-04 共 44 片被拖到 ~4s） |
+| 2026-12-23 | V-05 第一批 | `pf-app.js` 纯搬迁第一批：新增 `viewer/parts/geo-basic.js`/`geo-path.js`/`geo-vessel.js`/`geo-ladder.js`（导出 47 个自包含纯几何工厂，挂 `window.PF_PARTS.<key>`），`pf-app.js` 顶部加同名解构绑定、删除原 18 个代码块（985 行），`pf-app.js` 17,397 → 16,445 行；**`管道程序化建模工具.html`**：在 `sky.js` 与 `pf-app.js` 之间插入 4 个 `<script>`（顺序 `geo-basic → geo-path → geo-vessel → geo-ladder`）；**`tools/check_static.mjs`（MOD-BUILD 侧同步）**：`JS_FILES` 增加这 4 个文件名（12 → 16 项，仅加文件名、未改其它逻辑）；验收：`node --check` ×5、`node tools/check_static.mjs` PASS(16 JS)、`node --test` 32/32、`tools/probe_viewer_resources.mjs` `ok:true` 且 geos/texs 与上表基线逐项一致（936/45、pj 221/42、zx 179/41、dk 313/44，漂移 0）、35 项旧/新函数 A/B 指纹一致；另将 A/B 脚本沉淀为开发探针 `tools/dev/ab_parts_equiv.mjs` 并在 `tools/README.md` 的 `tools/dev/` 登记（119 → 120，非门禁，需 `--old/--rev` 指向搬迁前旧源） |
