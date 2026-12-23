@@ -14,6 +14,7 @@
 | `probe_viewer_resources.mjs` | 指标探针（未入门禁） | — | 无头 Edge 量测查看器切站资源释放、画质降级矩阵、暂停停 rAF（V-02/V-03 回归用；绝对 FPS 与 `.pkg/.res` 路径待参照机标定，T-04 后继并入预算） |
 | `gen_content_manifest.mjs` | 发布链 | `npm run manifest` | 扫描 `Content/` 生成 `manifest.json`（6 站齐全/缺包/哈希）；导出函数供发布/校验复用 |
 | `make_release.mjs` | 发布链 | `npm run release` 第二步 | 组装交付目录：源 Content 清单预检（缺站默认失败，`--allow-demo` 放行）→ Engine/Content → `Engine/VERSION.txt` → `交付说明.txt` |
+| `build_release.mjs` | 发布链（一键编排） | `npm run build:release`；根目录 `release.bat` | 一条命令构建发行版：预检（缺站询问/`--allow-demo`）→ 门禁（`--skip-gate`）→ `electron-builder --win dir` → `make_release` → `verify_release`；旧 `dist/win-unpacked` 被锁时自动回退 `dist/_build-<ts>` 构建 + robocopy /MIR + 交付 asar 自检；日志 `artifacts/release/` |
 | `verify_release.mjs` | 发布链 | `npm run verify:release` | 独立校验交付目录：VERSION 字段、manifest 哈希、app.asar 与源码一致性（`--strict` 告警升级为失败） |
 | `clean.mjs` | 清理 | `npm run clean` | 清理可重建产物（`artifacts/` 等） |
 | `lib/harness.mjs` | 公共库 | — | 验收 harness：`ROOT/NODE/sleep/artifactsDir/cleanEnv/electronBinary/writeJson/makeChecks`；`launchEdge()`（无头 Edge+CDP 会话，自动清理 profile）；`runStep()`（子进程步骤 + `SMOKE_RESULT/DETAIL_RESULT` 解析） |

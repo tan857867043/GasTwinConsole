@@ -20,7 +20,8 @@
     "clean": "node tools/clean.mjs",
     "pack": "electron-builder --dir",
     "dist": "electron-builder --win dir",
-    "release": "electron-builder --win dir && node tools/make_release.mjs"
+    "release": "electron-builder --win dir && node tools/make_release.mjs",
+    "build:release": "node tools/build_release.mjs"
   },
   "devDependencies": {
     "electron": "^45.8.1",
