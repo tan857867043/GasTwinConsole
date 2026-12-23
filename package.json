@@ -1,0 +1,66 @@
+{
+  "name": "gas-twin-console",
+  "productName": "GasTwinConsole",
+  "version": "2.0.0",
+  "description": "川渝输气管网数字孪生监控台",
+  "main": "desktop/main.js",
+  "private": true,
+  "author": "GasTwin",
+  "scripts": {
+    "start": "electron .",
+    "smoke": "electron . --smoke-test",
+    "pack": "electron-builder --dir",
+    "dist": "electron-builder --win dir",
+    "release": "electron-builder --win dir && node tools/make_release.mjs"
+  },
+  "devDependencies": {
+    "electron": "^45.8.1",
+    "electron-builder": "^26.0.0"
+  },
+  "build": {
+    "appId": "com.gastwin.console",
+    "productName": "GasTwinConsole",
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "index.html",
+      "css/**/*",
+      "js/**/*",
+      "viewer/**/*",
+      "station-data.js",
+      "basemap-data.js",
+      "admin-data.js",
+      "station-icons/**/*",
+      "tiles/**/*",
+      "管道程序化建模工具.html",
+      "desktop/**/*",
+      "package.json"
+    ],
+    "asar": true,
+    "asarUnpack": [
+      "tiles/**/*",
+      "station-icons/**/*"
+    ],
+    "electronLanguages": ["zh-CN", "en-US"],
+    "electronFuses": {
+      "runAsNode": false,
+      "enableNodeOptionsEnvironmentVariable": false,
+      "enableNodeCliInspectArguments": false,
+      "enableEmbeddedAsarIntegrityValidation": true,
+      "onlyLoadAppFromAsar": true
+    },
+    "win": {
+      "icon": "desktop/icon.ico",
+      "target": [
+        {
+          "target": "dir",
+          "arch": ["x64"]
+        }
+      ]
+    },
+    "portable": {
+      "artifactName": "GasTwinConsole.${ext}"
+    }
+  }
+}

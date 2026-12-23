@@ -1,0 +1,627 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>川渝输气管网 · 数字孪生监控台</title>
+<style>
+/* 启动加载界面：内联关键样式，保证在外部样式与脚本就绪前就能绘制出完整界面 */
+html, body { margin: 0; background: #040e1f; }
+#bootScreen { position: fixed; inset: 0; z-index: 9999; display: flex; align-items: center; justify-content: center;
+  background: radial-gradient(900px 520px at 50% 42%, #0a2242 0%, #061630 45%, #040e1f 100%);
+  color: #e8f1fa; font-family: "Microsoft YaHei UI", "Segoe UI", "Microsoft YaHei", "PingFang SC", sans-serif;
+  -webkit-app-region: drag; user-select: none; transition: opacity .3s ease, visibility .3s; }
+#bootScreen.done { opacity: 0; visibility: hidden; pointer-events: none; }
+.boot-inner { width: min(380px, calc(100vw - 64px)); }
+.boot-title { display: flex; align-items: center; gap: 9px; margin-bottom: 16px; font-size: 13.5px; font-weight: 600; letter-spacing: .06em; color: #dbe9f6; }
+.boot-title i { width: 18px; height: 18px; border: 1.5px solid #3fc8f0; display: inline-block; position: relative; box-shadow: 0 0 10px rgba(63,200,240,.35), inset 0 0 6px rgba(63,200,240,.2); }
+.boot-title i::after { content: ""; position: absolute; left: 50%; top: 3px; bottom: 3px; width: 1.5px; background: #3fc8f0; transform: translateX(-50%); }
+.boot-track { position: relative; height: 3px; background: rgba(96,165,225,.14); overflow: hidden; }
+.boot-fill { position: absolute; left: 0; top: 0; bottom: 0; width: 100%; background: linear-gradient(90deg, #1f7fa8, #3fc8f0 60%, #9be6ff); transform-origin: 0 50%; transform: scaleX(0); will-change: transform; transition: opacity .2s; box-shadow: 0 0 12px rgba(63,200,240,.6); }
+.boot-ind { position: absolute; top: 0; bottom: 0; left: 0; width: 34%; opacity: 0; transform: translateX(-110%);
+  background: linear-gradient(90deg, transparent, #2a9cc4 25%, #9be6ff 50%, #2a9cc4 75%, transparent); will-change: transform; }
+.boot-track.indet .boot-fill { opacity: 0; }
+.boot-track.indet .boot-ind { opacity: 1; animation: bootSlide 1.15s cubic-bezier(.45,.05,.35,.95) infinite; }
+@keyframes bootSlide { from { transform: translateX(-110%); } to { transform: translateX(310%); } }
+.boot-bar-row { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 8px; }
+.boot-loading { font-size: 11px; color: #6f88a3; letter-spacing: .08em; }
+.boot-pct { font: 500 12px/1 "Bahnschrift", "Cascadia Mono", Consolas, monospace; letter-spacing: .04em; color: #9be6ff; font-variant-numeric: tabular-nums; transition: opacity .2s; }
+.boot-pct.hold { opacity: 0; }
+.boot-err { display: none; margin-top: 12px; padding: 8px 10px; border: 1px solid rgba(255,93,108,.5); background: rgba(255,93,108,.08); color: #ffa6ad; font-size: 11.5px; line-height: 1.6; }
+#bootScreen.err .boot-err { display: block; }
+#bootScreen.err .boot-fill { background: #ff5d6c; }
+#bootScreen.err .boot-fill::after { display: none; }
+.boot-retry { margin-top: 6px; display: inline-block; padding: 3px 10px; border: 1px solid rgba(255,93,108,.55); background: transparent; color: #ffa6ad; font-size: 11.5px; cursor: pointer; -webkit-app-region: no-drag; }
+</style>
+<link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+
+<!-- ==================== 启动加载界面 ==================== -->
+<div id="bootScreen" role="status" aria-live="polite">
+  <div class="boot-inner">
+    <div class="boot-title"><i></i><span>川渝输气管网数字孪生监控台</span></div>
+    <div class="boot-bar-row">
+      <span class="boot-loading">正在加载场景资源…</span>
+      <span class="boot-pct"><span id="bootPct">0</span>%</span>
+    </div>
+    <div class="boot-track"><div class="boot-fill" id="bootBar"></div><div class="boot-ind"></div></div>
+    <div class="boot-err" id="bootErr"></div>
+  </div>
+</div>
+
+<div id="app">
+  <!-- ==================== 大屏头部 ==================== -->
+  <header id="titlebar">
+    <!-- 官方标题栏装饰贴图（取自山海鲸原型大标题.png，1889x81 透明底：梯形牌 + 2 条橙色斜纹 + 两侧科技线条 + 角标） -->
+    <img class="hd-official" src="css/ui/title-bar.png" alt="" aria-hidden="true">
+    <!-- 顶部两侧科技装饰（对照参考图：斜切顶带 + 底边亮青线 + 浅蓝斜切块 + 折线钩 + 节点圆 + 顶线亮条 + 左上角标） -->
+    <span class="hd-deco l" aria-hidden="true">
+      <svg viewBox="0 0 560 80" fill="none" preserveAspectRatio="none">
+        <defs>
+          <linearGradient id="hdBand" x1="0" y1="0" x2="0" y2="24" gradientUnits="userSpaceOnUse">
+            <stop offset="0" stop-color="#081b32"/><stop offset=".55" stop-color="#07294a"/><stop offset="1" stop-color="#09375d"/>
+          </linearGradient>
+          <linearGradient id="hdTabG" x1="0" y1="17" x2="0" y2="26" gradientUnits="userSpaceOnUse">
+            <stop offset="0" stop-color="#b4d9f0"/><stop offset=".45" stop-color="#6ea9d2"/><stop offset="1" stop-color="#3c6f9c"/>
+          </linearGradient>
+          <linearGradient id="hdLineG" x1="16" y1="0" x2="228" y2="0" gradientUnits="userSpaceOnUse">
+            <stop offset="0" stop-color="#2e6a9c" stop-opacity=".2"/><stop offset=".6" stop-color="#3d80b4" stop-opacity=".45"/><stop offset="1" stop-color="#5fa6d0" stop-opacity=".6"/>
+          </linearGradient>
+          <filter id="hdGlowS" x="-80%" y="-160%" width="260%" height="420%"><feGaussianBlur stdDeviation="1.3" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+        </defs>
+        <!-- 顶部斜切顶带：竖向渐变 + 底边亮青线 + 斜切端暗线 -->
+        <path d="M242 0H560V25.5H265Z" fill="url(#hdBand)"/>
+        <path d="M242 0L265 25.5" stroke="#1d5c8a" stroke-width="1.2" opacity=".5"/>
+        <path d="M265 25.5H560" stroke="#2e86ae" stroke-width="1.2" opacity=".5"/>
+        <path d="M272 22.6H560" stroke="#2a6f9e" stroke-width="1" opacity=".22"/>
+        <!-- 浅蓝斜切块 + 底部阴影 -->
+        <path d="M200.7 25.4H254.2L258 30.2H204.5Z" fill="#061a30" opacity=".85"/>
+        <path d="M204.5 30.2H258" stroke="#2b5578" stroke-width="1" opacity=".7"/>
+        <path d="M194.6 17.8H248.8L254.2 25.4H200.7Z" fill="url(#hdTabG)"/>
+        <path d="M194.6 17.8H248.8" stroke="#d8f0ff" stroke-width="1.2" opacity=".55"/>
+        <!-- 节点圆 -->
+        <circle cx="229.4" cy="11.4" r="3.2" fill="#07192e" stroke="#6d849b" stroke-width="1.1"/>
+        <!-- 顶线 + 亮条 -->
+        <path d="M16 12.2H225.6" stroke="url(#hdLineG)" stroke-width="1.2"/>
+        <path d="M99 12.2H134" stroke="#8fe0ff" stroke-width="2.6" stroke-linecap="round" filter="url(#hdGlowS)"/>
+        <!-- 下层细线 -->
+        <path d="M7 29H196L200.7 25.6" stroke="#2b5578" stroke-width="1" opacity=".6"/>
+        <!-- 角标 -->
+        <g class="hd-corner-mark">
+          <path d="M7.5 8.4H13" stroke="#58c9f2" stroke-width="1.8" stroke-linecap="round" filter="url(#hdGlowS)"/>
+          <path d="M11 11L15.5 16.5" stroke="#3fb0dc" stroke-width="2" stroke-linecap="round" filter="url(#hdGlowS)"/>
+          <circle cx="10.2" cy="9.6" r="2.1" fill="#6fd6f8" filter="url(#hdGlowS)"/>
+          <circle cx="15.6" cy="10.2" r="1.25" fill="#4fbbe6" opacity=".85"/>
+          <circle cx="19.8" cy="10.2" r="1.15" fill="#4fbbe6" opacity=".7"/>
+        </g>
+      </svg>
+    </span>
+    <span class="hd-deco r" aria-hidden="true">
+      <svg viewBox="0 0 560 80" fill="none" preserveAspectRatio="none">
+        <path d="M242 0H560V25.5H265Z" fill="url(#hdBand)"/>
+        <path d="M242 0L265 25.5" stroke="#1d5c8a" stroke-width="1.2" opacity=".5"/>
+        <path d="M265 25.5H560" stroke="#2e86ae" stroke-width="1.2" opacity=".5"/>
+        <path d="M272 22.6H560" stroke="#2a6f9e" stroke-width="1" opacity=".22"/>
+        <path d="M200.7 25.4H254.2L258 30.2H204.5Z" fill="#061a30" opacity=".85"/>
+        <path d="M204.5 30.2H258" stroke="#2b5578" stroke-width="1" opacity=".7"/>
+        <path d="M194.6 17.8H248.8L254.2 25.4H200.7Z" fill="url(#hdTabG)"/>
+        <path d="M194.6 17.8H248.8" stroke="#d8f0ff" stroke-width="1.2" opacity=".55"/>
+        <circle cx="229.4" cy="11.4" r="3.2" fill="#07192e" stroke="#6d849b" stroke-width="1.1"/>
+        <path d="M16 12.2H225.6" stroke="url(#hdLineG)" stroke-width="1.2"/>
+        <path d="M99 12.2H134" stroke="#8fe0ff" stroke-width="2.6" stroke-linecap="round" filter="url(#hdGlowS)"/>
+        <path d="M7 29H196L200.7 25.6" stroke="#2b5578" stroke-width="1" opacity=".6"/>
+        <g class="hd-corner-mark">
+          <path d="M7.5 8.4H13" stroke="#58c9f2" stroke-width="1.8" stroke-linecap="round" filter="url(#hdGlowS)"/>
+          <path d="M11 11L15.5 16.5" stroke="#3fb0dc" stroke-width="2" stroke-linecap="round" filter="url(#hdGlowS)"/>
+          <circle cx="10.2" cy="9.6" r="2.1" fill="#6fd6f8" filter="url(#hdGlowS)"/>
+          <circle cx="15.6" cy="10.2" r="1.25" fill="#4fbbe6" opacity=".85"/>
+          <circle cx="19.8" cy="10.2" r="1.15" fill="#4fbbe6" opacity=".7"/>
+        </g>
+      </svg>
+    </span>
+    <div class="hd-side hd-left">
+      <div class="hd-clock" id="clockEl">----</div>
+    </div>
+    <div class="hd-center">
+      <div class="hd-plate-wrap">
+        <span class="hd-stripes l" aria-hidden="true"><i></i><i></i><i></i></span>
+        <div class="hd-plate"><div class="hd-plate-in"><h1 id="dtName">川渝输气管网数字孪生监控平台</h1></div></div>
+        <span class="hd-stripes r" aria-hidden="true"><i></i><i></i><i></i></span>
+      </div>
+      <span class="hd-dash" aria-hidden="true"></span>
+      <span class="hd-glow" aria-hidden="true"></span>
+    </div>
+    <div class="hd-side hd-right">
+      <button class="hd-gear" id="menuBtn" type="button" title="设置 (F10)" aria-label="设置">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+      </button>
+    </div>
+
+    <!-- 功能控件保留在 DOM 中（快捷键 / 程序调用仍可用），大屏展示界面上不显示 -->
+    <div class="hd-hidden-controls" aria-hidden="true">
+      <button class="chip link sim" id="linkPill" title="查看通讯链路"><span class="dot"></span><span id="linkPillTxt">模拟网关</span></button>
+      <button class="hd-btn on" id="sideToggle"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16"/></svg></button>
+      <button class="hd-btn on" id="inspToggle"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16"/></svg></button>
+      <button class="hd-btn" id="aboutBtn"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/></svg></button>
+      <div class="win-ctrl">
+        <button class="win-btn" id="winMin"></button>
+        <button class="win-btn" id="winMax"></button>
+        <button class="win-btn close" id="winClose"></button>
+      </div>
+    </div>
+
+    <!-- 设置菜单（浮层面板，F10 展开） -->
+    <nav id="menubar" aria-label="设置菜单">
+      <div class="menu-grid">
+        <div class="menu-group">
+          <div class="menu-label">显示</div>
+          <button type="button" class="menu-item" data-cmd="full"><span>全屏显示</span><kbd>F</kbd></button>
+          <button type="button" class="menu-item" data-cmd="side"><span>左侧面板</span><kbd>Ctrl+1</kbd></button>
+          <button type="button" class="menu-item" data-cmd="insp"><span>右侧面板</span><kbd>Ctrl+2</kbd></button>
+        </div>
+        <div class="menu-group">
+          <div class="menu-label">场景与视角</div>
+          <button type="button" class="menu-item" data-cmd="tilt"><span>2.5D 倾斜沙盘</span><kbd>M</kbd></button>
+          <button type="button" class="menu-item" data-cmd="hill"><span>地形起伏</span></button>
+          <button type="button" class="menu-item" data-cmd="fit"><span>视角复位（全览）</span><kbd>Home</kbd></button>
+          <button type="button" class="menu-item" data-cmd="perf"><span>性能监视面板</span><kbd>P</kbd></button>
+        </div>
+        <div class="menu-group">
+          <div class="menu-label">数据与通讯</div>
+          <button type="button" class="menu-item" data-cmd="link"><span>通讯链路设置</span></button>
+          <button type="button" class="menu-item" data-cmd="linktest"><span>链路收发测试</span></button>
+        </div>
+        <div class="menu-group">
+          <div class="menu-label">帮助与系统</div>
+          <button type="button" class="menu-item" data-cmd="about"><span>使用说明与关于</span><kbd>F1</kbd></button>
+          <button type="button" class="menu-item" data-cmd="exit"><span>退出程序</span><kbd>Alt+F4</kbd></button>
+        </div>
+        <div class="menu-group" id="menuSiteGroup">
+          <div class="menu-label">站点操作</div>
+          <button type="button" class="menu-item" data-cmd="back"><span>返回管网总览</span><kbd>Esc</kbd></button>
+          <button type="button" class="menu-item" data-cmd="prev"><span>上一站</span><kbd>←</kbd></button>
+          <button type="button" class="menu-item" data-cmd="next"><span>下一站</span><kbd>→</kbd></button>
+        </div>
+        <div class="menu-group span-all">
+          <div class="menu-label">站场切换</div>
+          <div class="menu-cols" id="menuStations"></div>
+        </div>
+      </div>
+    </nav>
+  </header>
+
+  <!-- ==================== 工作区：场景铺满全屏，面板浮层叠加 ==================== -->
+  <main id="workspace">
+    <!-- 左列：标题 / 标题 / 标题（客户确认布局前，栏目名与数值统一为占位） -->
+    <aside class="col" id="side">
+      <section class="panel pane-stations">
+        <div class="dock-head"><i class="ph-ico"></i><span class="dock-title">标题</span><span class="dock-sub" id="dataVersion">—</span><span class="hd-dots"><i></i><i></i></span></div>
+        <div class="st-tools">
+          <div class="dock-tabs" id="sideFilter" role="tablist" aria-label="按状态筛选站场">
+            <button data-filter="all" class="on">全部<em>—</em></button>
+            <button data-filter="normal">正常<em>—</em></button>
+          </div>
+          <div class="dock-search">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5L21 21"/></svg>
+            <input id="stationSearch" placeholder="筛选站场 / 编号  ( / )" autocomplete="off" spellcheck="false">
+          </div>
+        </div>
+        <div class="tree" id="stationList"></div>
+      </section>
+
+      <section class="panel pane-bars">
+        <div class="dock-head"><i class="ph-ico"></i><span class="dock-title">标题</span><span class="hd-dots"><i></i><i></i></span></div>
+        <div class="bar-unit">单位 MPa</div>
+        <div class="bar-list" id="linkBars"></div>
+      </section>
+
+      <section class="panel pane-week">
+        <div class="dock-head"><i class="ph-ico"></i><span class="dock-title">标题</span><span class="wk-legend"><i></i>输量</span><span class="hd-dots"><i></i><i></i></span></div>
+        <div class="week-chart" id="weekChart"></div>
+      </section>
+    </aside>
+
+    <div class="splitter splitter-l" data-var="--side-w" data-sign="1" data-min="252" data-max="460"></div>
+
+    <!-- 中：地图视口（铺满整个工作区） -->
+    <section id="mapView">
+      <canvas id="mapCanvas"></canvas>
+      <div class="map-tint"></div>
+      <canvas id="overlayCanvas" aria-hidden="true"></canvas>
+      <div class="viewport-tag"><i></i>管网总览<span>川东北 — 渝东</span></div>
+      <div class="perf-hud" id="perfHud"></div>
+    </section>
+
+    <div class="splitter splitter-r" data-var="--insp-w" data-sign="-1" data-min="284" data-max="480"></div>
+
+    <!-- 右列：标题 / 标题 / 标题 -->
+    <aside class="col" id="inspector">
+      <section class="panel pane-run">
+        <div class="dock-head"><i class="ph-ico"></i><span class="dock-title">标题</span><span class="hd-dots"><i></i><i></i></span></div>
+        <div class="run-viz">
+          <div class="run-ring" id="ovRing">
+            <svg viewBox="0 0 150 150" aria-hidden="true">
+              <defs><linearGradient id="rgGrad" x1="0" y1="1" x2="1" y2="0"><stop offset="0" stop-color="#1f8fd8"/><stop offset=".55" stop-color="#4fd2ff"/><stop offset="1" stop-color="#a8ecff"/></linearGradient></defs>
+              <circle cx="75" cy="75" r="72" fill="none" stroke="#3fb6ee" stroke-width="2.6" stroke-dasharray="12 9" opacity=".85"/>
+              <circle cx="75" cy="75" r="62" fill="none" stroke="rgba(130,220,255,.3)" stroke-width="1" stroke-dasharray="2 5"/>
+              <circle cx="75" cy="75" r="58" fill="rgba(5,22,46,.74)" stroke="rgba(70,160,225,.32)" stroke-width="1"/>
+              <circle cx="75" cy="75" r="67" fill="none" stroke="url(#rgGrad)" stroke-width="5" stroke-linecap="round" stroke-dasharray="310 420" transform="rotate(128 75 75)"/>
+            </svg>
+            <div class="ov-ring-in"><b>—<em>%</em></b><span>站点在线率</span></div>
+          </div>
+          <div class="run-badge b-top"><span class="bd-num"><i></i><b id="bdStations">—</b><i></i></span><em>站场</em></div>
+          <div class="run-badge b-ul"><span class="bd-num"><i></i><b id="bdLinks">—</b><i></i></span><em>管线段</em></div>
+          <div class="run-badge b-ur"><span class="bd-num"><i></i><b id="bdValves">—</b><i></i></span><em>阀室</em></div>
+          <div class="run-badge b-ll"><span class="bd-num"><i></i><b id="bdDevices">—</b><i></i></span><em>在线设备</em></div>
+        </div>
+      </section>
+
+      <section class="panel pane-compare">
+        <div class="dock-head"><i class="ph-ico"></i><span class="dock-title">标题</span><span class="hd-dots"><i></i><i></i></span></div>
+        <div class="cmp-box">
+          <div class="cmp-legend"><span><i style="background:#5fd0f5"></i>2026 输量</span><span><i style="background:#e8a34a"></i>2025 输量</span></div>
+          <svg id="cmpSvg" viewBox="0 0 300 122" preserveAspectRatio="none"></svg>
+        </div>
+      </section>
+
+      <section class="panel pane-inspect">
+        <div class="dock-head"><i class="ph-ico"></i><span class="dock-title">标题</span><span class="hd-dots"><i></i><i></i></span></div>
+        <div class="tbl-wrap">
+          <table class="grid-table">
+            <thead><tr><th>位置</th><th>巡检员</th><th>检修日期</th><th>状态</th></tr></thead>
+            <tbody id="linkTable"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- 兼容层：保留旧版概览 / 告警 / 属性面板与标签，供脚本写入与回归断言使用，界面不显示 -->
+      <div class="insp-legacy" aria-hidden="true">
+        <div class="dock-tabs" id="inspTabs" role="tablist">
+          <button data-tab="overview" class="on">概览</button>
+          <button data-tab="alarm">告警</button>
+          <button data-tab="props">属性</button>
+        </div>
+        <div class="insp-pane on" id="pane-overview">
+          <div class="ov-sub" id="ovStationsSub">—</div>
+          <svg id="ovSpark" viewBox="0 0 280 84"></svg>
+          <div class="pgrid two" id="ovParams"></div>
+          <div id="ovFeed"></div>
+        </div>
+        <div class="insp-pane" id="pane-alarm"><div id="alarmFeed"></div></div>
+        <div class="insp-pane" id="pane-props">
+          <div class="prop-head"><b id="propTitle">—</b><span id="propSub">—</span></div>
+          <div class="pgrid" id="propGrid"></div>
+        </div>
+      </div>
+    </aside>
+  </main>
+
+  <!-- ==================== 底部状态条（大屏展示隐藏） ==================== -->
+  <footer id="statusbar">
+    <span class="sb-item"><span class="sb-dot"></span>就绪</span>
+    <span class="sb-item">数据刷新 <b class="sb-hl">实时</b></span>
+    <span class="sb-spacer"></span>
+    <span class="sb-item mono" id="coordTxt">E 108.0000°  N 30.8600°</span>
+    <span class="sb-item"><span class="scale-box"><span class="scale-bar"></span><span id="scaleTxt">-- km</span></span></span>
+    <span class="sb-item mono" id="zoomTxt">Z --</span>
+    <span class="sb-item mono" id="fpsTxt">-- FPS</span>
+  </footer>
+
+<!-- ==================== 站场详情（大屏子视图，位于 #app 内：标题栏 z-index 高于详情视图） ==================== -->
+<section class="detail" id="detailView" aria-hidden="true">
+  <div class="dt-body">
+    <!-- 左：标题 / 标题 / 标题（客户确认布局前，栏目名与内容统一占位） -->
+    <aside class="col dt-left">
+      <section class="dock">
+        <div class="dock-head">
+          <i class="ph-ico"></i><span class="dock-title">标题</span>
+          <span class="dock-sub">MPa</span><span class="hd-dots"><i></i><i></i></span>
+        </div>
+        <div class="dock-body">
+          <div id="flowWrap"></div>
+          <div class="sec-title"><span>主要设备</span></div>
+          <div class="eq-list" id="eqList"></div>
+        </div>
+      </section>
+      <section class="dock">
+        <div class="dock-head"><i class="ph-ico"></i><span class="dock-title">标题</span><span class="hd-dots"><i></i><i></i></span></div>
+        <div class="dock-body"></div>
+      </section>
+      <section class="dock">
+        <div class="dock-head"><i class="ph-ico"></i><span class="dock-title">标题</span><span class="hd-dots"><i></i><i></i></span></div>
+        <div class="dock-body"></div>
+      </section>
+    </aside>
+    <div class="splitter dt-split-l" data-var="--dt-left-w" data-sign="1" data-min="240" data-max="480"></div>
+
+    <!-- 中：三维模型 -->
+    <section class="stage">
+      <div class="stage-head">
+        <i class="ph-ico"></i><span class="dock-title">三维模型</span>
+        <span class="stage-tag">PIPE FORGE</span>
+      </div>
+      <span class="stage-coord" id="stageCoord">--</span>
+      <div class="stage-wrap">
+        <iframe id="modelFrame" title="站场三维模型" loading="eager"></iframe>
+        <div class="skel" id="stageSkel" aria-hidden="true">
+          <div class="skel-grid"></div>
+          <div class="skel-scan"></div>
+          <div class="skel-inner">
+            <i class="sk-corner tl"></i><i class="sk-corner tr"></i><i class="sk-corner bl"></i><i class="sk-corner br"></i>
+            <div class="skel-hud">
+              <div class="sk-hud-title"><i></i>站场模型生成中<span>STATION MODEL SYNTHESIS</span></div>
+              <div class="sk-hud-r"><span id="skelCode">--</span><em>HOLOGRAM · PIPE FORGE</em></div>
+            </div>
+            <div class="skel-foot">
+              <div class="sk-foot-top"><b id="skelName">站场三维模型</b><span class="sk-pct" id="skelPct">0%</span></div>
+              <div class="sk-bar"><i id="skelBar"></i></div>
+              <div class="sk-steps" id="skelSteps">
+                <span>读取站场配置</span><span>构建管网拓扑</span><span>实例化设备模型</span><span>渲染输出</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+      <button class="stage-back" id="stageBackBtn" type="button" title="返回管网总览 (Esc)">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg>
+        <span>返回</span>
+      </button>
+    </section>
+    <div class="splitter dt-split-r" data-var="--dt-right-w" data-sign="-1" data-min="290" data-max="520"></div>
+
+    <!-- 右：标题 / 标题 / 标题 -->
+    <aside class="col dt-right">
+      <section class="dock">
+        <div class="dock-head">
+          <i class="ph-ico"></i><span class="dock-title">标题</span>
+          <span class="dock-sub" id="dtTime">--:--</span><span class="hd-dots"><i></i><i></i></span>
+        </div>
+        <div class="dock-body">
+          <div class="sec-title"><span>实时参数</span></div>
+          <div class="kpis" id="kpiWrap"></div>
+
+          <div class="sec-title"><span>压力趋势 · 近 24 小时</span>
+            <span class="lg"><span><i style="background:var(--acc)"></i>进站</span><span><i style="background:#7d8fa5"></i>出站</span></span>
+          </div>
+          <div class="trend-box">
+            <svg class="trend-svg" id="trendSvg" viewBox="0 0 286 86" preserveAspectRatio="none"></svg>
+            <div class="trend-axis"><span>-24h</span><span>-18h</span><span>-12h</span><span>-6h</span><span>现在</span></div>
+          </div>
+
+          <div class="sec-title"><span>事件记录</span></div>
+          <div id="alarmList"></div>
+
+          <div class="sec-title"><span>站场属性</span></div>
+          <div class="info-box" id="infoRows"></div>
+        </div>
+      </section>
+      <section class="dock">
+        <div class="dock-head"><i class="ph-ico"></i><span class="dock-title">标题</span><span class="hd-dots"><i></i><i></i></span></div>
+        <div class="dock-body"></div>
+      </section>
+      <section class="dock">
+        <div class="dock-head"><i class="ph-ico"></i><span class="dock-title">标题</span><span class="hd-dots"><i></i><i></i></span></div>
+        <div class="dock-body"></div>
+      </section>
+    </aside>
+  </div>
+</section>
+</div>
+
+<div id="warp"></div>
+
+<!-- ==================== 通讯链路设置（对话框） ==================== -->
+<div class="dialog-mask" id="linkMask"></div>
+<div class="dialog" id="linkDrawer" aria-hidden="true" role="dialog" aria-modal="true" aria-label="通讯链路设置">
+  <div class="dialog-title">
+    <span>通讯链路设置</span>
+    <em>COMMUNICATION LINK</em>
+    <button type="button" id="linkDrawerClose" title="关闭 (Esc)" aria-label="关闭">
+      <svg viewBox="0 0 12 12" width="10" height="10"><path d="M1.5 1.5l9 9M10.5 1.5l-9 9" stroke="currentColor" stroke-width="1.3"/></svg>
+    </button>
+  </div>
+  <div class="dialog-body">
+    <section class="dc-sec">
+      <div class="dc-sec-head"><b>通讯方式</b><span id="linkModeHint">模拟网关</span></div>
+      <div class="seg" id="modeSeg">
+        <button type="button" data-mode="sim" class="on">模拟网关</button>
+        <button type="button" data-mode="tcp">TCP 直连</button>
+        <button type="button" data-mode="ws">WebSocket</button>
+      </div>
+      <div id="tcpFields" style="display:none">
+        <div class="field-row">
+          <div class="field" style="flex:2"><label id="cfgHostLabel">设备地址</label><input id="cfgHost" placeholder="192.168.1.100" spellcheck="false" autocomplete="off"></div>
+          <div class="field" id="cfgPortField"><label>端口</label><input id="cfgPort" placeholder="502" inputmode="numeric" autocomplete="off"></div>
+        </div>
+        <div class="field-row" id="protoRow">
+          <div class="field"><label>报文格式</label>
+            <select id="cfgProto">
+              <option value="line">文本行（以换行符结尾）</option>
+              <option value="raw">原始字节（十六进制）</option>
+            </select>
+          </div>
+        </div>
+      </div>
+      <div class="link-row">
+        <div class="link-state" id="linkState"><b>模拟网关就绪</b><span>回显 ACK</span></div>
+        <button type="button" class="btn primary sm" id="linkToggle">断开</button>
+      </div>
+    </section>
+
+    <section class="dc-sec">
+      <div class="dc-sec-head"><b>链路测试</b><span>验证收发是否正常</span></div>
+      <div class="field-row" style="margin-top:0">
+        <div class="field" style="flex:2"><label>发送内容</label><input id="testPayload" placeholder="PING" spellcheck="false" autocomplete="off"></div>
+        <div class="field" style="flex:0 0 76px;display:flex;align-items:flex-end"><button type="button" class="btn sm" id="testSend" style="width:100%;justify-content:center">发送</button></div>
+      </div>
+      <div class="link-state" id="testReply" style="margin-top:6px"><b>等待测试</b><span>连接建立后发送一条报文，回复会显示在这里</span></div>
+    </section>
+
+    <section class="dc-sec">
+      <div class="dc-sec-head"><b>通讯日志</b><span class="r"><button type="button" class="btn sm" id="logClear">清空</button></span></div>
+      <div class="log-box" id="logBox"><div class="log-empty">暂无记录</div></div>
+    </section>
+  </div>
+</div>
+
+<!-- ==================== 使用说明（对话框） ==================== -->
+<div class="modal" id="aboutModal" role="dialog" aria-modal="true" aria-label="使用说明">
+  <div class="modal-box">
+    <div class="dialog-title">
+      <span>使用说明与关于</span>
+      <em>ABOUT</em>
+      <button type="button" class="modal-close" id="aboutClose" aria-label="关闭">
+        <svg viewBox="0 0 12 12" width="10" height="10"><path d="M1.5 1.5l9 9M10.5 1.5l-9 9" stroke="currentColor" stroke-width="1.3"/></svg>
+      </button>
+    </div>
+    <div class="modal-content">
+      <div class="modal-kv">
+        <div><span>站场数量</span><b id="abStations">—</b></div>
+        <div><span>管线区段</span><b id="abLinks">—</b></div>
+        <div><span>通讯链路</span><b id="abLink">—</b></div>
+      </div>
+      <div class="modal-sec"><h4>操作方式</h4>
+        <ul>
+          <li>管网总览：拖拽平移、滚轮缩放、双击放大；点击站场标记或左侧站场列表进入站场；列表顶部可筛选站场。</li>
+          <li>站场视图：中部为可交互三维模型，左键旋转、滚轮缩放、右键平移；右下角可切换轴测 / 俯视 / 正视与自动旋转。</li>
+          <li>快捷操作：<code>F10</code> 主菜单、<code>F1</code> 使用说明、<code>Ctrl+1</code> / <code>Ctrl+2</code> 面板开关；<code>/</code> 定位到筛选框；总览 <code>←↑↓→</code> 平移、<code>M</code> 倾斜/平面、<code>Home</code> 回全览、<code>P</code> 性能面板；详情页 <code>←</code> <code>→</code> 切换站场、<code>F</code> 全屏、<code>Esc</code> 返回总览；桌面端 <code>Alt+F4</code> 退出。</li>
+          <li>通讯链路：按 <code>F10</code> 打开主菜单「工具 → 通讯链路设置」，可切换模拟网关 / TCP 直连 / WebSocket，并进行收发测试。</li>
+        </ul>
+      </div>
+      <div class="modal-sec"><h4>交付说明</h4>
+        <p>本应用面向可视化大屏展示：浏览器可直接打开 <code>index.html</code> 全屏预览；桌面版由 Electron 打包为独立程序，主进程持有 TCP 客户端（为后续设备控制预留）。</p>
+      </div>
+      <div class="modal-note" id="abNote"></div>
+    </div>
+  </div>
+</div>
+
+<div class="toasts" id="toasts" aria-live="polite"></div>
+
+<!-- ==================== 启动控制器：真实进度加载界面 + 预加载管线 ==================== -->
+<script>
+(function () {
+  'use strict';
+  var SCRIPTS = ['station-data.js', 'js/vendor/pako.js', 'basemap-data.js',
+    'admin-data.js', 'js/comm.js', 'js/link.js', 'js/app.js', 'js/shell.js'];
+  var boot = document.getElementById('bootScreen');
+  var bar = document.getElementById('bootBar');
+  var trackEl = bar.parentNode;
+  var pctEl = document.getElementById('bootPct');
+  var pctWrap = pctEl.parentNode;
+  var errEl = document.getElementById('bootErr');
+  var target = 0, shown = 0, rafId = 0, finished = false;
+
+  function setProgress(p) { target = Math.max(target, Math.min(100, p)); }
+  function paint() {
+    shown += (target - shown) * 0.16;
+    if (target - shown < 0.25) shown = target;
+    bar.style.transform = 'scaleX(' + (shown / 100).toFixed(4) + ')';
+    pctEl.textContent = Math.round(shown);
+    if (!finished) rafId = requestAnimationFrame(paint);
+  }
+  function fail(msg) {
+    finished = true;
+    cancelAnimationFrame(rafId);
+    errEl.innerHTML = '';
+    var p = document.createElement('div');
+    p.textContent = '加载出错：' + (msg || '未知错误');
+    var btn = document.createElement('button');
+    btn.className = 'boot-retry';
+    btn.textContent = '重新加载';
+    btn.addEventListener('click', function () { location.reload(); });
+    errEl.appendChild(p);
+    errEl.appendChild(btn);
+    boot.classList.add('err');
+  }
+  function loadScript(src) {
+    return new Promise(function (resolve, reject) {
+      var s = document.createElement('script');
+      s.src = src;
+      s.onload = function () { resolve(); };
+      s.onerror = function () { reject(new Error('无法加载 ' + src)); };
+      document.body.appendChild(s);
+    });
+  }
+  // 让出一次渲染机会，保证界面与进度先画出来再干重活
+  function yieldFrame() {
+    return new Promise(function (resolve) {
+      requestAnimationFrame(function () { setTimeout(resolve, 0); });
+    });
+  }
+
+  function start() {
+    window.__DT_BOOT_DEFER = true;   // 告诉 app.js：由本控制器接管启动时机
+    paint();
+    // 1. 逐个加载运行脚本（按依赖顺序）
+    setProgress(2);
+    var chain = Promise.resolve();
+    SCRIPTS.forEach(function (src, i) {
+      chain = chain.then(function () {
+        return loadScript(src).then(function () {
+          setProgress(2 + (i + 1) / SCRIPTS.length * 12);
+        });
+      });
+    });
+    // 2. 初始化视图（挂起渲染与开场动画）
+    chain.then(function () {
+      setProgress(15);
+      return yieldFrame();
+    }).then(function () {
+      window.__dtBoot.init();
+      setProgress(20);
+      return yieldFrame();
+    // 3. 预热首屏影像与地形瓦片（真实进度：按已解码块数推进）
+    }).then(function () {
+      setProgress(20);
+      return window.__dtBoot.preload(function (frac) {
+        setProgress(20 + frac * 42);
+      });
+    // 4. 预加载三维引擎：解析期间主线程会有一次较长占用，
+    //    进度条切到合成线程驱动的滑动动画，界面视觉上保持流动不冻结
+    }).then(function () {
+      trackEl.classList.add('indet');
+      pctWrap.classList.add('hold');
+      return yieldFrame().then(yieldFrame);
+    }).then(function () {
+      return window.__dtBoot.viewer(9000);
+    // 5. 首屏渲染（整块底图进离屏缓存 + 主画布首帧）
+    }).then(function () {
+      trackEl.classList.remove('indet');
+      pctWrap.classList.remove('hold');
+      setProgress(97);
+      return yieldFrame();
+    }).then(function () {
+      return window.__dtBoot.finish();
+    }).then(function () {
+      setProgress(100);
+      return new Promise(function (resolve) {
+        var wait = setInterval(function () {
+          if (shown >= 99.4) { clearInterval(wait); resolve(); }
+        }, 30);
+        setTimeout(function () { clearInterval(wait); resolve(); }, 700);
+      });
+    }).then(function () {
+      return yieldFrame();
+    }).then(function () {
+      finished = true;
+      cancelAnimationFrame(rafId);
+      bar.style.transform = 'scaleX(1)';
+      pctEl.textContent = '100';
+      boot.classList.add('done');
+      window.__dtBoot.intro();   // 加载界面淡出的同时开始开场动画
+      setTimeout(function () { if (boot && boot.parentNode) boot.parentNode.removeChild(boot); }, 360);
+    }).catch(function (err) {
+      fail(err && err.message ? err.message : String(err));
+    });
+  }
+
+  // 先让加载界面完整绘制一帧，再开始加载脚本
+  requestAnimationFrame(function () {
+    requestAnimationFrame(function () { setTimeout(start, 0); });
+  });
+})();
+</script>
+</body>
+</html>

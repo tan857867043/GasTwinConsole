@@ -1,0 +1,27 @@
+# ===== 依赖与构建产物 =====
+node_modules/
+dist/
+*.tmp
+*.log
+
+# ===== 运行/验收产物 =====
+artifacts/
+.screenshots/
+.trae-html-share-packages/
+
+# ===== 本地工具状态（不入库） =====
+.workbuddy/
+.workbuddy-ai/
+.trae/
+*.miora
+
+# ===== 非交付源：原型 / 设计素材（保留在工作区，不入库；后续统一归档到 attic/） =====
+# 详见 docs/优化计划_2026-12-23.md G-03
+UE5风格可视化设计.html
+legacy/
+站点背景方案/
+参考图_阀门/
+植物素材方案/
+泥浆阀_重建_1to1.glb
+管道建模工具.ico
+管道建模工具.png
