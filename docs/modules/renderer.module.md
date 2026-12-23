@@ -8,7 +8,7 @@
 
 ## 入口
 
-- `index.html`：唯一展示端入口；`<head>` 首行内联启动控制器（`window.__dtBoot` 装配顺序固定：`station-data.js → js/vendor/pako.js → basemap-data.js → admin-data.js → js/comm.js → js/link.js → js/app.js → js/shell.js`）。
+- `index.html`：唯一展示端入口；`<head>` 首行内联启动控制器（`window.__dtBoot` 装配顺序固定：`station-data.js → basemap-data.js → admin-data.js → js/comm.js → js/link.js → js/state/map-nav.js → js/tiles/scheduler.js → js/app.js → js/shell.js`（`js/vendor/pako.js` 已移出启动链））。
 - `js/app.js`：地图/详情/快捷键/关于面板装配，暴露只读调试钩子 `window.__dtApp` 与 `window.__dtBoot`。
 - `js/comm.js`：通讯抽象 `window.DTComm`（`getState/getConfig/setConfig/resetConfig/connect/disconnect/send/on/off`）；`resetConfig()` 重置为 `DEFAULT_CFG` 并持久化/派发 `config`，不触碰链路状态机。
 - `js/link.js`：链路面板 `window.DTLink`（`openDrawer/closeDrawer/isDrawerOpen/toast/refresh/resetConfig/exportDiag/diagPayload`）。
@@ -50,8 +50,8 @@
 ## 验收点
 
 ```bash
-node tools/check_static.mjs          # 静态门禁（12 JS 语法 + 必需路径）
-npm run verify                        # 由主理人统一跑：static + ui + smoke + detail（Electron 单实例锁，不可并行）
+node tools/check_static.mjs          # 静态门禁（21 JS 语法 + 必需路径 + CSP 内联哈希 + 查看器脚本顺序）
+npm run verify                        # 全量验收（static/unit/ui/shots/smoke/detail/state/perf(strict)/resource/release）
 ```
 
 - UI 验收（`tools/verify_display.mjs`，无头 Edge + CDP，浏览器环境无 `window.dt`）必须保持 40 项全绿，且 `Runtime.exceptionThrown` / `console.error` 为 0。
@@ -66,12 +66,12 @@ npm run verify                        # 由主理人统一跑：static + ui + sm
 `index.html` `<head>` 顶部：
 
 ```
-default-src 'self'; script-src 'self' 'sha256-IdkYdbsyX0NUk+LcxXDixtMhnSvHNeq7L/SRmVbDtMs='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: gt-res:; media-src 'self' blob:; font-src 'self' data:; connect-src 'self' gt-res: ws: wss: http: https:; worker-src 'self' blob:; frame-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'
+default-src 'self'; script-src 'self' 'sha256-cubbQ68NJSKNAGEsgEOn872YqenOad5/1DNnDj3Qlsc='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: gt-res:; media-src 'self' blob:; font-src 'self' data:; connect-src 'self' gt-res: ws: wss:; worker-src 'self' blob:; frame-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'
 ```
 
 - 内联脚本：全页仅 1 段内联 `<script>`（启动控制器），按内容 sha256（base64）白名单放行，**不使用 `script-src 'unsafe-inline'`**；页内无内联事件属性（`onclick=` 等 0 处）。动态注入的 8 个运行脚本经 `'self'` 放行。
 - 内联样式：`style-src 'self' 'unsafe-inline'` —— 启动界面关键 `<style>`（`#bootScreen` 首屏绘制）与 8 处 `style=""` 属性依赖它；未改成 hash/nonce 是因为启动样式必须在外部 CSS 就绪前生效，且 `style` 属性无法用 hash 覆盖。
-- 允许项说明：`gt-res:` 供查看器资源协议；`connect-src` 保留 `ws: wss: http: https:`（WebSocket 网关与开发调试）；`frame-src 'self'` 覆盖浏览器端 iframe 查看器（file:// 下 'self' 匹配，已实测）；`webview` 不受 `frame-src` 限制。`object-src 'none'` / `base-uri 'none'` / `form-action 'none'` 收敛注入面。
+- 允许项说明：`gt-res:` 供查看器资源协议；`connect-src` 保留 `ws: wss:`（设备通讯已记录风险，本轮不纳入）；`http:`/`https:` 已移除；`frame-src 'self'` 覆盖浏览器端 iframe 查看器（file:// 下 'self' 匹配，已实测）；`webview` 不受 `frame-src` 限制。`object-src 'none'` / `base-uri 'none'` / `form-action 'none'` 收敛注入面。
 - **改内联脚本正文（含首尾换行或空格）必须重算 hash**，否则整页启动脚本被 CSP 拦截：
 
 ```bash

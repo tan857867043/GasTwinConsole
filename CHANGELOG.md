@@ -16,3 +16,11 @@
 
 ### 交付说明
 - `body.layout-confirm` 显式控制占位面板；详情页新增「演示模型」标记；新增 README、更新日志与第三方声明。
+
+## 2026-12-24 体验/合规/交付链收口
+
+- 宿主：启动首屏不再等待三维引擎预载（空闲后台预热）；侧栏/检查器显隐与分隔条拖拽后总览按新安全区重新取景；移除启动链未使用的 `pako`。
+- 宿主可用性：桌面窗口最小化/最大化/关闭按钮、菜单 F10 键盘导航与焦点管理、模态/抽屉快捷键拦截与焦点归还、触屏双指捏合、右键菜单禁用、canvas aria-label。
+- 查看器：`?viewer=1` 跳过 pako/utif/fbx-loader/ui-v2/ui-v3/shot/audit 编辑脚本加载；`__pfSetBloom` 用户偏好不再被 light/real 主题切换覆盖。
+- 合规/元数据：新增 `tools/gen_licenses.mjs` 生成 `THIRD_PARTY_NOTICES.txt` 并随包置于 `Engine/licenses/`；launcher 补图标与 VERSIONINFO（2.0.0）；`package.json` 去重并新增 `licenses` 脚本。
+- 文档：同步模块文档中的启动脚本链、CSP、SOURCE_FILES/测试/工具计数与交付目录路径说明。

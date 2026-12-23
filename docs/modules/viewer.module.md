@@ -14,13 +14,11 @@
 `管道程序化建模工具.html`（`<body>` 首行内联脚本检测 `?viewer=1` → 给 `body` 加 `.viewer` 类；`pf-app.js` 以 `document.body.classList.contains('viewer')` 得出 `VIEWER`）按以下顺序加载全局脚本（无构建层）：
 
 1. `viewer/three.min.js`（r149 全局 `THREE`）
-2. `viewer/pako.js`、`viewer/utif.js`（资源包 gzip / TGA 贴图）
-3. `viewer/fbx-loader.js`（FBX 解析）
-4. `viewer/sky.js`（Preetham 天空）
+2. `viewer/pako.js`、`viewer/utif.js`、`viewer/fbx-loader.js`（仅编辑器模式注入；`?viewer=1` 查看器不加载）
+3. `viewer/sky.js`（Preetham 天空）
 5. `viewer/parts/geo-basic.js` → `geo-path.js` → `geo-vessel.js` → `geo-ladder.js`（V-05 第一批：`pf-app.js` 的纯几何工厂，挂 `window.PF_PARTS.<key>`；**必须在此处、`pf-app.js` 之前同步加载**，顺序有依赖：`geo-basic` 先于 `geo-path`/`geo-ladder`）
 6. `viewer/pf-app.js`（主程序，单一 IIFE；编辑器与查看器共用；IIFE 顶部把 parts 导出解构成同名局部标识符）
-7. `viewer/ui-v1.js`、`ui-v2.js`、`ui-v3.js`（界面增强）
-8. `viewer/shot-mode.js`、`viewer/audit-mode.js`（截图/审计模式）
+7. `viewer/ui-v1.js`（查看器增强）；`ui-v2.js`、`ui-v3.js`、`shot-mode.js`、`audit-mode.js` 仅编辑器模式注入，`?viewer=1` 跳过以缩短启动
 
 运行时对外全局对象是 `window.PF`（编辑器 + 查看器共用），诊断钩子为 `window.__pf*`（见下节）；**`PF_PARTS` 为 parts→pf-app 的私有装配命名空间，非对外 API，第三方/宿主不得依赖；对外契约仍只有 `window.PF`**（`window.PF_PARTS` 仅用于 `viewer/parts/*.js` 向 `pf-app.js` 单向传函数引用）。展示端以 `<iframe id="modelFrame">`（浏览器）或 `<webview id="modelFrame">`（Electron，`viewer-preload.js`）加载 `管道程序化建模工具.html?...&viewer=1`。
 
