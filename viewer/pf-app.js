@@ -6287,7 +6287,7 @@
   }
   renderer.domElement.addEventListener('wheel', ev => {
     ev.preventDefault();
-    if (VIEWER) { pfPreview.userMoved = true; pfView.userMoved = true; pfView.autoAdvance = false; pfView.advancing = false; clearTimeout(applyStationView._dv); }
+    if (VIEWER) { try { smSend({ type: 'USER_CAMERA' }); } catch (eUc) {} clearTimeout(applyStationView._dv); }
     // Shift+滚轮＝平移（Blender 4.2 惯例）：左右横滚横向平移，滚轮上下沿屏幕上方向平移。
     // 独立分支，不触碰 zoomDamp，普通滚轮的固定原点缩放行为完全不变。
     if (ev.shiftKey && !VIEWER) {
@@ -8813,46 +8813,116 @@
     const b = Math.max(0, Math.min(255, Math.round((hex & 255) * f)));
     return 'rgb(' + r + ',' + g + ',' + b + ')';
   }
-  // 一张 alpha 叶片团贴图：大量小椭圆叶 + 深浅抖动，交叉面片用它替代低模二十面体
+  // 一张 alpha 叶簇贴图：小枝 + 多片带叶脉的香樟叶（卵形尖头、中脉/侧脉、叶面折光明暗）
   function libLeafTex(hex, variant, size, rnd) {
-    const c = document.createElement('canvas');
-    c.width = c.height = size;
+    const S = size, c = document.createElement('canvas');
+    c.width = c.height = S;
     const g = c.getContext('2d');
-    g.clearRect(0, 0, size, size);
-    // 先铺几团暗底色，让叶簇内部有体积阴影，不是单层纸片
-    for (let i = 0; i < 10; i++) {
-      const a = rnd() * 6.283, r = Math.sqrt(rnd()) * size * 0.35;
-      g.fillStyle = 'rgba(12,28,10,' + (0.05 + rnd() * 0.10).toFixed(3) + ')';
-      g.beginPath();
-      g.ellipse(size / 2 + Math.cos(a) * r, size / 2 + Math.sin(a) * r,
-        size * (0.10 + rnd() * 0.16), size * (0.08 + rnd() * 0.12), a, 0, 6.283);
-      g.fill();
-    }
-    const n = Math.round(size * 0.95);
-    for (let i = 0; i < n; i++) {
-      const a = rnd() * 6.283;
-      const rad = Math.sqrt(rnd()) * size * 0.43 * (0.80 + 0.20 * Math.sin(3 * a + variant * 1.7));
-      const x = size / 2 + Math.cos(a) * rad;
-      const y = size / 2 + Math.sin(a) * rad * 0.92;
-      const lw = size * (0.030 + rnd() * 0.042);
-      const lh = lw * (0.38 + rnd() * 0.34);
+    g.clearRect(0, 0, S, S);
+    const rgb = (f, warm) => {
+      const r = Math.max(0, Math.min(255, Math.round(((hex >> 16) & 255) * f + warm * 30)));
+      const gg = Math.max(0, Math.min(255, Math.round(((hex >> 8) & 255) * f + warm * 26)));
+      const b = Math.max(0, Math.min(255, Math.round((hex & 255) * f + warm * 6)));
+      return 'rgb(' + r + ',' + gg + ',' + b + ')';
+    };
+    const cx = S * 0.5;
+
+    // 单叶：叶基在 (x,y)，ang 为偏离「向上」的角度（正值偏右）；沿中脉左右对折：右半受光、左半背光
+    const leaf = (x, y, ang, L, W, tone, warm) => {
       g.save();
       g.translate(x, y);
-      g.rotate(rnd() * 6.283);
-      g.globalAlpha = 0.76 + rnd() * 0.24;
-      g.fillStyle = libShadeHex(hex, 0.62 + rnd() * 0.68);
+      g.rotate(ang);
+      const grR = g.createLinearGradient(0, 0, 0, -L);
+      grR.addColorStop(0, rgb(tone * 0.70, warm - 0.16));
+      grR.addColorStop(0.45, rgb(tone * 0.94, warm));
+      grR.addColorStop(0.86, rgb(tone * 1.02, warm + 0.14));
+      grR.addColorStop(1, rgb(tone * 1.06, warm + 0.22));
+      g.fillStyle = grR;
       g.beginPath();
-      g.ellipse(0, 0, lw, lh, 0, 0, 6.283);
-      g.fill();
-      if (rnd() < 0.22) {
-        g.strokeStyle = 'rgba(255,255,235,0.16)';
-        g.lineWidth = Math.max(0.6, size * 0.003);
-        g.beginPath();
-        g.moveTo(-lw * 0.7, 0);
-        g.lineTo(lw * 0.7, 0);
-        g.stroke();
+      g.moveTo(0, 0);
+      g.bezierCurveTo(W * 0.62, -L * 0.16, W * 0.60, -L * 0.66, 0, -L);
+      g.closePath(); g.fill();
+      const grL = g.createLinearGradient(0, 0, 0, -L);
+      grL.addColorStop(0, rgb(tone * 0.56, warm - 0.24));
+      grL.addColorStop(0.5, rgb(tone * 0.78, warm - 0.10));
+      grL.addColorStop(1, rgb(tone * 1.00, warm + 0.12));
+      g.fillStyle = grL;
+      g.beginPath();
+      g.moveTo(0, 0);
+      g.bezierCurveTo(-W * 0.62, -L * 0.16, -W * 0.60, -L * 0.66, 0, -L);
+      g.closePath(); g.fill();
+      // 叶缘暗边
+      g.strokeStyle = 'rgba(8,22,10,0.42)';
+      g.lineWidth = Math.max(0.8, S * 0.0028);
+      g.beginPath();
+      g.moveTo(0, 0);
+      g.bezierCurveTo(W * 0.62, -L * 0.16, W * 0.60, -L * 0.66, 0, -L);
+      g.bezierCurveTo(-W * 0.60, -L * 0.66, -W * 0.62, -L * 0.16, 0, 0);
+      g.stroke();
+      // 中脉
+      g.strokeStyle = 'rgba(196,224,150,0.52)';
+      g.lineWidth = Math.max(1, S * 0.0042);
+      g.beginPath(); g.moveTo(0, -L * 0.02); g.quadraticCurveTo(W * 0.03, -L * 0.55, 0, -L * 0.94); g.stroke();
+      // 侧脉（5 对，向叶缘斜上）
+      g.strokeStyle = 'rgba(186,214,140,0.22)';
+      g.lineWidth = Math.max(0.7, S * 0.0024);
+      const np = 5;
+      for (let k = 1; k <= np; k++) {
+        const t = k / (np + 1);
+        const yy = -L * (0.10 + 0.78 * t);
+        const hw = W * 0.50 * Math.sin(Math.PI * Math.min(0.96, 0.12 + t * 0.88));
+        g.beginPath(); g.moveTo(0, yy); g.quadraticCurveTo(hw * 0.55, yy - L * 0.02, hw, yy - L * 0.12); g.stroke();
+        g.beginPath(); g.moveTo(0, yy); g.quadraticCurveTo(-hw * 0.55, yy - L * 0.02, -hw, yy - L * 0.12); g.stroke();
       }
+      // 叶面柔光（很轻，给一点蜡质反光感，不抢高光）
+      const hg = g.createRadialGradient(W * 0.22, -L * 0.56, 1, W * 0.22, -L * 0.56, W * 0.62);
+      hg.addColorStop(0, 'rgba(226,244,178,0.16)');
+      hg.addColorStop(1, 'rgba(226,244,178,0)');
+      g.fillStyle = hg;
+      g.beginPath(); g.ellipse(W * 0.18, -L * 0.56, W * 0.28, L * 0.22, 0.2, 0, 6.283); g.fill();
       g.restore();
+    };
+    const stalk = (x0, y0, x1, y1) => {
+      g.strokeStyle = 'rgba(66,52,30,0.9)';
+      g.lineWidth = Math.max(1, S * 0.0055);
+      g.beginPath(); g.moveTo(x0, y0); g.lineTo(x1, y1); g.stroke();
+    };
+    const twig = (x0, y0, x1, y1, x2, y2, w) => {
+      g.lineCap = 'round';
+      g.strokeStyle = '#3c3020';
+      g.lineWidth = w;
+      g.beginPath(); g.moveTo(x0, y0); g.quadraticCurveTo(x1, y1, x2, y2); g.stroke();
+      g.strokeStyle = 'rgba(150,128,92,0.32)';
+      g.lineWidth = w * 0.32;
+      g.beginPath(); g.moveTo(x0 + w * 0.2, y0); g.quadraticCurveTo(x1 + w * 0.2, y1, x2, y2); g.stroke();
+    };
+
+    // 叶团：多层随机叶片叠成一团（不画中轴，避免「鱼骨 / 放射花」的重复感）
+    const cy = S * 0.5;
+    const layers = [
+      { n: 24, tone: 0.68, lmin: 0.12, lmax: 0.16, rmax: 0.30 },
+      { n: 24, tone: 0.86, lmin: 0.13, lmax: 0.18, rmax: 0.27 },
+      { n: 22, tone: 0.95, lmin: 0.14, lmax: 0.19, rmax: 0.24 },
+      { n: 14, tone: 0.98, lmin: 0.15, lmax: 0.20, rmax: 0.19 }
+    ];
+    // 中心几根小枝梗，被叶片半遮住
+    for (let k = 0; k < 6; k++) {
+      const aa = k * 1.047 + variant * 0.5 + rnd() * 0.3;
+      twig(cx, cy, cx + Math.cos(aa) * S * 0.06, cy + Math.sin(aa) * S * 0.06,
+        cx + Math.cos(aa) * S * 0.11, cy + Math.sin(aa) * S * 0.11, S * 0.007);
+    }
+    for (const ly of layers) {
+      for (let i = 0; i < ly.n; i++) {
+        const rr = Math.pow(rnd(), 0.60) * ly.rmax;
+        const ang = rnd() * 6.283;
+        const bx = cx + Math.cos(ang) * S * rr, by = cy + Math.sin(ang) * S * rr;
+        const a = ang + (rnd() - 0.5) * 2.2;            // 大致朝外，角度散开
+        const L = S * (ly.lmin + (ly.lmax - ly.lmin) * rnd());
+        const W = L * (0.46 + 0.10 * rnd());
+        const sx = bx + Math.sin(a) * L * 0.10, sy = by - Math.cos(a) * L * 0.10;
+        if (rnd() < 0.55) stalk(bx, by, sx, sy);
+        leaf(sx, sy, a, L, W, ly.tone * (0.86 + 0.26 * rnd()), (ly.tone - 0.9) * 0.5 + (rnd() - 0.5) * 0.16);
+      }
     }
     const t = new T.CanvasTexture(c);
     if (T.sRGBEncoding) t.encoding = T.sRGBEncoding;
@@ -8861,27 +8931,74 @@
     return t;
   }
   function libBarkTex(rnd) {
-    const c = document.createElement('canvas');
-    c.width = 128; c.height = 256;
+    const W = 256, H = 512, c = document.createElement('canvas');
+    c.width = W; c.height = H;
     const g = c.getContext('2d');
-    g.fillStyle = '#5A4635';
-    g.fillRect(0, 0, c.width, c.height);
-    for (let i = 0; i < 110; i++) {
-      const x = rnd() * c.width, y = rnd() * c.height;
-      const h = 18 + rnd() * 110, w = 0.8 + rnd() * 3.4;
-      g.strokeStyle = rnd() < 0.55
-        ? 'rgba(36,24,16,' + (0.10 + rnd() * 0.32).toFixed(3) + ')'
-        : 'rgba(190,166,132,' + (0.05 + rnd() * 0.16).toFixed(3) + ')';
-      g.lineWidth = w;
-      g.beginPath();
-      g.moveTo(x, y);
-      g.bezierCurveTo(x + rnd() * 5 - 2.5, y + h * 0.33, x + rnd() * 5 - 2.5, y + h * 0.66, x + rnd() * 4 - 2, y + h);
-      g.stroke();
+    // 底色：香樟灰褐色树皮
+    g.fillStyle = '#5c4c3a';
+    g.fillRect(0, 0, W, H);
+    // 大块明暗斑驳
+    for (let i = 0; i < 40; i++) {
+      const x = rnd() * W, y = rnd() * H, rx = 12 + rnd() * 34, ry = 30 + rnd() * 90;
+      g.fillStyle = rnd() < 0.5
+        ? 'rgba(30,24,17,' + (0.08 + rnd() * 0.12).toFixed(3) + ')'
+        : 'rgba(128,114,90,' + (0.04 + rnd() * 0.08).toFixed(3) + ')';
+      g.beginPath(); g.ellipse(x, y, rx, ry, (rnd() - 0.5) * 0.3, 0, 6.283); g.fill();
+    }
+    // 纵向深裂纹（贯穿上下，左右各画一份保证环绕接缝连续）
+    const crack = (x, w, dark) => {
+      for (const off of [-W, 0, W]) {
+        g.strokeStyle = dark;
+        g.lineWidth = w;
+        g.lineCap = 'round';
+        g.beginPath();
+        let xx = x + off, yy = -10;
+        g.moveTo(xx, yy);
+        while (yy < H + 10) {
+          const step = 26 + rnd() * 34;
+          const nx = xx + (rnd() - 0.5) * 14;
+          g.quadraticCurveTo(xx + (rnd() - 0.5) * 12, yy + step * 0.5, nx, yy + step);
+          xx = nx; yy += step;
+        }
+        g.stroke();
+      }
+    };
+    for (let i = 0; i < 16; i++) crack(rnd() * W, 1.6 + rnd() * 4.2, 'rgba(26,20,14,' + (0.28 + rnd() * 0.36).toFixed(3) + ')');
+    for (let i = 0; i < 22; i++) crack(rnd() * W, 0.8 + rnd() * 1.6, 'rgba(30,24,16,' + (0.16 + rnd() * 0.22).toFixed(3) + ')');
+    // 裂纹旁的凸起亮棱
+    for (let i = 0; i < 26; i++) {
+      const x = rnd() * W, y0 = rnd() * H, len = 40 + rnd() * 120;
+      g.strokeStyle = 'rgba(140,122,96,' + (0.08 + rnd() * 0.13).toFixed(3) + ')';
+      g.lineWidth = 1 + rnd() * 2.4;
+      g.beginPath(); g.moveTo(x, y0); g.quadraticCurveTo(x + (rnd() - 0.5) * 10, y0 + len * 0.5, x + (rnd() - 0.5) * 8, y0 + len); g.stroke();
+    }
+    // 横向短裂
+    for (let i = 0; i < 34; i++) {
+      const x = rnd() * W, y = rnd() * H, l = 6 + rnd() * 22;
+      g.strokeStyle = 'rgba(24,18,12,' + (0.18 + rnd() * 0.24).toFixed(3) + ')';
+      g.lineWidth = 1 + rnd() * 1.6;
+      g.beginPath(); g.moveTo(x, y); g.lineTo(x + l, y + (rnd() - 0.5) * 6); g.stroke();
+    }
+    // 苔斑 / 地衣
+    for (let i = 0; i < 30; i++) {
+      const x = rnd() * W, y = rnd() * H;
+      g.fillStyle = rnd() < 0.6
+        ? 'rgba(118,132,88,' + (0.05 + rnd() * 0.09).toFixed(3) + ')'
+        : 'rgba(150,160,132,' + (0.04 + rnd() * 0.07).toFixed(3) + ')';
+      g.beginPath(); g.ellipse(x, y, 4 + rnd() * 14, 6 + rnd() * 20, rnd() * 3, 0, 6.283); g.fill();
+    }
+    // 细颗粒
+    for (let i = 0; i < 1800; i++) {
+      g.fillStyle = rnd() < 0.5
+        ? 'rgba(20,14,10,' + (0.04 + rnd() * 0.07).toFixed(3) + ')'
+        : 'rgba(150,134,108,' + (0.03 + rnd() * 0.05).toFixed(3) + ')';
+      g.fillRect(rnd() * W, rnd() * H, 1 + rnd() * 2, 1 + rnd() * 2);
     }
     const t = new T.CanvasTexture(c);
     if (T.sRGBEncoding) t.encoding = T.sRGBEncoding;
     t.wrapS = t.wrapT = T.RepeatWrapping;
-    t.repeat.set(1, 2);
+    t.repeat.set(2, 2);
+    t.anisotropy = 4;
     return t;
   }
   function libBranch(g, a, b, r0, r1, m, seg) {
@@ -8914,22 +9031,28 @@
     const rng = (a, b) => a + (b - a) * rnd();
 
     const palettes = [
-      [0x213C24, 0x2A4A2B, 0x355B33, 0x436D3B], // 深绿
-      [0x2D4E2B, 0x3A6133, 0x49743C, 0x598746], // 中绿（自然、不荧光）
-      [0x3D5C2D, 0x4C6E35, 0x5C803E, 0x6D9148]  // 黄绿
+      [0x274327, 0x2F4F2B, 0x385C31, 0x436A39], // 深绿
+      [0x34572F, 0x3D6533, 0x477339, 0x518140], // 中绿（自然、不荧光）
+      [0x466C2E, 0x507A35, 0x5A873C, 0x659543]  // 黄绿
     ];
     const pal = palettes[tone];
-    const texSize = detail > 0.5 ? 384 : 256;
+    const texSize = detail > 0.5 ? 512 : 256;
     const leafMats = pal.map((hex, i) => {
       const tex = libLeafTex(hex, i, texSize, rnd);
-      const m = libMat('叶片' + (i + 1), 0xffffff, 0.98, 0, {
-        map: tex, alphaTest: 0.42, side: T.DoubleSide, transparent: false, depthWrite: true
+      const m = libMat('叶片' + (i + 1), 0xffffff, 0.90, 0, {
+        map: tex, alphaTest: 0.42, side: T.DoubleSide, transparent: false, depthWrite: true,
+        vertexColors: true
       });
-      m.envMapIntensity = 0.55;
+      // 叶面柔光：环境反射 + 透光（背光/树冠内膛叶片不死黑，但不发白）
+      m.envMapIntensity = 0.58;
+      m.emissive = new T.Color(0x7fae55).convertSRGBToLinear();
+      m.emissiveMap = tex;
+      m.emissiveIntensity = 0.62;
       return m;
     });
-    const mBark = libMat('树干', 0xffffff, 0.98, 0, { map: libBarkTex(rnd) });
-    const mSoil = libMat('种植土', 0x3B2E23, 0.99, 0.0);
+    const mBark = libMat('树干', 0xffffff, 0.92, 0, { map: libBarkTex(rnd) });
+    mBark.envMapIntensity = 0.34;
+    const mSoil = libMat('种植土', 0x33281E, 0.99, 0.0);
 
     const crownR = CW / 2;
     const trunkH = H * (0.12 + 0.32 * TR);
@@ -8941,7 +9064,7 @@
     // 根颈 + 略弯曲主干
     const baseR = Math.max(0.08, crownR * (0.042 + 0.014 * TR));
     const flareH = Math.max(0.18, H * 0.035);
-    g.add(libMesh(new T.CylinderGeometry(crownR * 0.12, crownR * 0.17, Math.max(0.05, H * 0.012), 18), mSoil, 0, Math.max(0.025, H * 0.006), 0));
+    g.add(libMesh(new T.CylinderGeometry(crownR * 0.10, crownR * 0.14, Math.max(0.05, H * 0.012), 18), mSoil, 0, Math.max(0.025, H * 0.006), 0));
     libBranch(g, V3(0, 0, 0), V3(0, flareH, 0), baseR * 1.55, baseR, mBark, 12);
     const leanX = crownR * rng(-0.035, 0.035), leanZ = crownR * rng(-0.035, 0.035);
     const tp0 = V3(0, flareH * 0.8, 0);
@@ -8950,98 +9073,171 @@
     libBranch(g, tp0, tp1, baseR, baseR * 0.72, mBark, 10);
     libBranch(g, tp1, tp2, baseR * 0.72, baseR * 0.42, mBark, 9);
 
-    // 主枝 + 次级枝：叶簇围绕枝端分布，避免规则球体
+    // 主枝 → 次级枝 → 细枝：树冠轮廓由枝条生长决定；每个叶簇都挂在枝段上，杜绝漂浮叶团
     const GA = 2.39996323;
     const nb = Math.round(clamp(7 + H * 0.55 + NC / 45, 8, 26));
-    const tips = [];
+    const segs = [];        // 所有枝段（a→b），叶簇沿枝段挂靠
+    const twigTips = [];    // 细枝末梢（必带叶簇）
+    const addSeg = (a, b) => segs.push({ a: a.clone(), b: b.clone() });
+    const addTwigs = (from, azim, n, scale) => {
+      for (let k = 0; k < n; k++) {
+        const ta = azim + rng(-0.95, 0.95);
+        const tl = crownR * rng(0.09, 0.17) * scale;
+        const tw = V3(
+          from.x + Math.cos(ta) * tl,
+          clamp(from.y + crownRY * rng(-0.07, 0.16), crownBottom + crownRY * 0.05, crownTop - crownRY * 0.04),
+          from.z + Math.sin(ta) * tl);
+        libBranch(g, from, tw, baseR * 0.05 * scale, baseR * 0.02 * scale, mBark, 4);
+        addSeg(from, tw);
+        twigTips.push(tw);
+      }
+    };
     for (let i = 0; i < nb; i++) {
       const a = i * GA + rng(-0.20, 0.20);
       const sy = trunkH * rng(0.62, 1.02);
       const start = V3(leanX * (sy / trunkH), sy, leanZ * (sy / trunkH));
-      const reach = crownR * rng(0.52, 0.90);
-      const ey = clamp(crownCY + crownRY * rng(-0.35, 0.55),
-        crownBottom + crownRY * 0.12, crownTop - crownRY * 0.12);
+      const reach = crownR * rng(0.42, 0.68);
+      const ey = clamp(crownCY + crownRY * rng(-0.38, 0.58),
+        crownBottom + crownRY * 0.12, crownTop - crownRY * 0.14);
       const end = V3(Math.cos(a) * reach, ey, Math.sin(a) * reach);
       const mid = start.clone().lerp(end, 0.55);
       mid.y += crownRY * rng(0.04, 0.16);
       libBranch(g, start, mid, baseR * rng(0.30, 0.46), baseR * 0.22, mBark, 7);
-      libBranch(g, mid, end, baseR * 0.22, baseR * 0.09, mBark, 6);
-      tips.push({ start: start, end: end });
-      const nt = 1 + (rnd() < 0.6 ? 1 : 0);
-      for (let k = 0; k < nt; k++) {
-        const tw = end.clone();
-        tw.x += rng(-1, 1) * crownR * 0.18;
-        tw.z += rng(-1, 1) * crownR * 0.18;
-        tw.y += crownRY * rng(-0.12, 0.18);
-        libBranch(g, end, tw, baseR * 0.10, baseR * 0.035, mBark, 5);
+      libBranch(g, mid, end, baseR * 0.22, baseR * 0.10, mBark, 6);
+      addSeg(start, mid); addSeg(mid, end);
+      // 次级枝：从主枝中后段向两侧分出 2 根，把树冠体积撑满（叶簇沿它们挂靠）
+      const ns = 2 + (rnd() < 0.35 ? 1 : 0);
+      for (let k = 0; k < ns; k++) {
+        const t = rng(0.38, 0.92);
+        const base = mid.clone().lerp(end, t);
+        const sa = a + (k % 2 ? 1 : -1) * rng(0.45, 1.05) + rng(-0.15, 0.15);
+        const sl = crownR * rng(0.20, 0.32) * (1 - 0.25 * t);
+        const se = V3(
+          base.x + Math.cos(sa) * sl,
+          clamp(base.y + crownRY * rng(-0.16, 0.26), crownBottom + crownRY * 0.10, crownTop - crownRY * 0.10),
+          base.z + Math.sin(sa) * sl);
+        libBranch(g, base, se, baseR * 0.10, baseR * 0.04, mBark, 5);
+        addSeg(base, se);
+        addTwigs(se, sa, 1 + (rnd() < 0.5 ? 1 : 0), 0.85);
       }
+      // 主枝末梢细枝
+      addTwigs(end, a, 2, 1);
     }
 
-    // 叶簇中心：72% 沿枝端散布，28% 体积填充，形成连续但不规则的冠层
+    // 枝干合并：全部主干/主枝/次级枝/细枝合成 1 个网格（draw call 从 ~200 降到 1）
+    (function mergeWood() {
+      const parts = g.children.filter(o => o.isMesh && o.material === mBark);
+      if (parts.length < 2) return;
+      const pos = [], nor = [], uv = [];
+      const v = new T.Vector3(), n = new T.Vector3(), nm = new T.Matrix3();
+      parts.forEach(o => {
+        o.updateMatrix();
+        nm.getNormalMatrix(o.matrix);
+        const src = o.geometry.index ? o.geometry.toNonIndexed() : o.geometry;
+        const p = src.attributes.position, nn = src.attributes.normal, u = src.attributes.uv;
+        for (let i = 0; i < p.count; i++) {
+          v.fromBufferAttribute(p, i).applyMatrix4(o.matrix); pos.push(v.x, v.y, v.z);
+          n.fromBufferAttribute(nn, i).applyMatrix3(nm).normalize(); nor.push(n.x, n.y, n.z);
+          if (u) uv.push(u.getX(i), u.getY(i));
+        }
+        if (src !== o.geometry) src.dispose();
+        o.geometry.dispose();
+        g.remove(o);
+      });
+      const geo = new T.BufferGeometry();
+      geo.setAttribute('position', new T.Float32BufferAttribute(pos, 3));
+      geo.setAttribute('normal', new T.Float32BufferAttribute(nor, 3));
+      if (uv.length) geo.setAttribute('uv', new T.Float32BufferAttribute(uv, 2));
+      const mesh = new T.Mesh(geo, mBark);
+      mesh.castShadow = mesh.receiveShadow = true;
+      mesh.name = '枝干';
+      g.add(mesh);
+    })();
+
+    // 叶簇：全部沿枝段挂靠 —— 细枝末梢必有一团，其余按枝段长度均匀分布（不再在树冠体积里自由撒点）
     const clusters = [];
-    const perBranch = Math.max(1, Math.floor(NC * 0.72 / nb));
-    const addCluster = (c, outer) => {
-      const cs = crownR * (outer ? rng(0.16, 0.27) : rng(0.18, 0.30));
-      const margin = cs * 0.46;
-      const qx = c.x / Math.max(0.1, crownR - margin);
-      const qy = (c.y - crownCY) / Math.max(0.1, crownRY - margin);
-      const qz = c.z / Math.max(0.1, crownR - margin);
+    const addCluster = (c, cs) => {
+      const qx = c.x / Math.max(0.1, crownR);
+      const qy = (c.y - crownCY) / Math.max(0.1, crownRY);
+      const qz = c.z / Math.max(0.1, crownR);
       const q = Math.sqrt(qx * qx + qy * qy + qz * qz);
-      if (q > 1) {
-        c.x /= q; c.z /= q;
-        c.y = crownCY + (c.y - crownCY) / q;
-      }
-      c.y = clamp(c.y, margin, H - margin * 0.65);
-      clusters.push({ c: c, cs: cs, outer: outer });
+      clusters.push({ c: c, cs: cs, outer: q > 0.58 });
     };
-    tips.forEach(t => {
-      for (let j = 0; j < perBranch && clusters.length < NC; j++) {
-        const u = rng(0.42, 1.10);
-        const c = t.start.clone().lerp(t.end, Math.min(1.10, u));
-        const sp = crownR * rng(0.06, 0.20);
-        c.x += rng(-sp, sp); c.z += rng(-sp, sp);
-        c.y += crownRY * rng(-0.12, 0.12);
-        addCluster(c, true);
+    twigTips.forEach(tp => {
+      const cs = crownR * rng(0.24, 0.32);
+      const rad = Math.hypot(tp.x, tp.z) || 1;
+      const out = cs * rng(0.08, 0.22);
+      addCluster(V3(tp.x + (tp.x / rad) * out, tp.y + rng(-0.05, 0.10) * cs, tp.z + (tp.z / rad) * out), cs);
+    });
+    // 沿枝段取锚点：间距按所需簇数自适应，偏移量 ≤ 叶簇半径 → 叶片始终盖住枝条
+    const segLen = segs.reduce((s, sg) => s + sg.a.distanceTo(sg.b), 0);
+    const spacing = segLen / Math.max(1, NC - clusters.length);
+    segs.forEach(sg => {
+      const len = sg.a.distanceTo(sg.b);
+      const n = Math.max(1, Math.round(len / spacing));
+      for (let k = 0; k < n; k++) {
+        const t = clamp((k + rng(0.25, 0.75)) / n, 0.18, 1);
+        const base = sg.a.clone().lerp(sg.b, t);
+        const cs = crownR * rng(0.22, 0.30);
+        const rad = Math.hypot(base.x, base.z) || 1;
+        const out = cs * rng(0.10, 0.38);
+        const c = V3(
+          base.x + (base.x / rad) * out + rng(-0.24, 0.24) * cs,
+          clamp(base.y + rng(-0.20, 0.26) * cs, crownBottom * 0.94, crownTop - cs * 0.18),
+          base.z + (base.z / rad) * out + rng(-0.24, 0.24) * cs);
+        addCluster(c, cs);
       }
     });
-    while (clusters.length < NC) {
-      const dy = rng(-1, 1), az = rng(0, 6.283);
-      const hh = Math.sqrt(Math.max(0, 1 - dy * dy));
-      const rr = Math.pow(rnd(), 1 / 3) * 0.88;
-      const c = V3(hh * Math.cos(az) * crownR * rr,
-        crownCY + dy * crownRY * rr,
-        hh * Math.sin(az) * crownR * rr);
-      addCluster(c, false);
-    }
 
     // 交叉面片合并几何：低面数但有真实叶片轮廓；不用 InstancedMesh 保证包围盒正确
+    // 每片叶簇用 3 片正交面（2 竖 + 1 平，标准精度）/ 2 片交叉（低精度），避免所有面片竖直成「百叶窗」
     const quad = new T.PlaneGeometry(1, 1);
     const qp = quad.attributes.position.array, qn = quad.attributes.normal.array, qu = quad.attributes.uv.array;
     const qi = quad.index.array;
-    const byMat = [{ p: [], n: [], uv: [] }, { p: [], n: [], uv: [] }, { p: [], n: [], uv: [] }, { p: [], n: [], uv: [] }];
+    const byMat = [
+      { p: [], n: [], uv: [], c: [] }, { p: [], n: [], uv: [], c: [] },
+      { p: [], n: [], uv: [], c: [] }, { p: [], n: [], uv: [], c: [] }
+    ];
     const dummy = new T.Object3D(), nm = new T.Matrix3();
-    const vt = new T.Vector3(), nt = new T.Vector3();
-    const planes = detail > 0.5 ? 4 : 2;
+    const vt = new T.Vector3(), nt = new T.Vector3(), sn = new T.Vector3();
+    const crownC = V3(0, crownCY, 0);
+    const planes = detail > 0.5 ? 3 : 2;
     clusters.forEach(cl => {
-      const lit = (cl.c.y - crownBottom) / Math.max(1e-6, crownTop - crownBottom);
-      let mi = Math.floor(rnd() * 4);
+      const lit = clamp((cl.c.y - crownBottom) / Math.max(1e-6, crownTop - crownBottom), 0, 1);
+      const rad = clamp(Math.sqrt(cl.c.x * cl.c.x + cl.c.z * cl.c.z) / crownR, 0, 1);
+      let mi = Math.floor(rnd() * 3);
       if (!cl.outer && mi > 1) mi -= 1;
-      mi = Math.round(clamp(mi + (lit > 0.62 ? 1 : lit < 0.34 ? -1 : 0), 0, 3));
+      mi = Math.round(clamp(mi + (lit > 0.68 ? 1 : lit < 0.34 ? -1 : 0), 0, 3));
       const bin = byMat[mi];
       const baseA = rng(0, 6.283);
+      // 内膛簇整体压暗，形成冠层内部遮蔽感
+      const clShade = (cl.outer ? 1.0 : 0.90) * (0.95 + 0.10 * lit) * (0.95 + 0.08 * rad) * rng(0.94, 1.05);
       for (let p = 0; p < planes; p++) {
         dummy.position.copy(cl.c);
-        dummy.rotation.set(rng(-0.20, 0.20), baseA + p * Math.PI / planes + rng(-0.12, 0.12), rng(-0.16, 0.16));
-        dummy.scale.set(cl.cs * rng(0.92, 1.12), cl.cs * rng(0.80, 1.12), 1);
+        if (p === 2) dummy.rotation.set(Math.PI / 2 + rng(-0.30, 0.30), baseA + rng(0, 3.14), rng(-0.22, 0.22));
+        else dummy.rotation.set(rng(-0.22, 0.22), baseA + p * Math.PI / 2 + rng(-0.14, 0.14), rng(-0.22, 0.22));
+        dummy.scale.set(cl.cs * rng(0.92, 1.14), cl.cs * rng(0.82, 1.14), 1);
         dummy.updateMatrix();
         nm.getNormalMatrix(dummy.matrix);
         for (let k = 0; k < qi.length; k++) {
           const vi = qi[k];
           vt.set(qp[vi * 3], qp[vi * 3 + 1], qp[vi * 3 + 2]).applyMatrix4(dummy.matrix);
           nt.set(qn[vi * 3], qn[vi * 3 + 1], qn[vi * 3 + 2]).applyMatrix3(nm).normalize();
+          // 混合法线：平面法线向「冠心→顶点」的球面法线靠拢（42% 平面 + 58% 球面），
+          // 让整棵树受光像一个柔和的体积，而不是一片片朝向各异的纸片
+          sn.set(vt.x - crownC.x, (vt.y - crownC.y) * 0.85, vt.z - crownC.z);
+          const sl = sn.length();
+          if (sl > 1e-4) sn.multiplyScalar(1 / sl); else sn.set(0, 1, 0);
+          nt.multiplyScalar(0.42).addScaledVector(sn, 0.58).normalize();
+          // 顶点色：体积明暗（上/外缘亮、内膛/下部深）+ 顶部略偏暖黄绿
+          const vy = clamp((vt.y - crownBottom) / Math.max(1e-6, crownTop - crownBottom), 0, 1);
+          const vr = clamp(Math.sqrt(vt.x * vt.x + vt.z * vt.z) / crownR, 0, 1);
+          const shade = clamp((0.74 + 0.20 * vy + 0.10 * vr) * clShade, 0.58, 1.08);
+          const warm = 0.05 * vy;
           bin.p.push(vt.x, vt.y, vt.z);
           bin.n.push(nt.x, nt.y, nt.z);
           bin.uv.push(qu[vi * 2], qu[vi * 2 + 1]);
+          bin.c.push(shade * (1 + warm * 0.9), shade * (1 + warm * 0.35), shade * (1 - warm * 0.55));
         }
       }
     });
@@ -9052,6 +9248,7 @@
       geo.setAttribute('position', new T.Float32BufferAttribute(bin.p, 3));
       geo.setAttribute('normal', new T.Float32BufferAttribute(bin.n, 3));
       geo.setAttribute('uv', new T.Float32BufferAttribute(bin.uv, 2));
+      geo.setAttribute('color', new T.Float32BufferAttribute(bin.c, 3));
       const mesh = new T.Mesh(geo, leafMats[byMat.indexOf(bin)]);
       mesh.castShadow = mesh.receiveShadow = true;
       g.add(mesh);
@@ -13617,6 +13814,43 @@
   var pfPreview = { pts: null, mat: null, pivot: null, opacity: 0, target: 0, baseSize: 0.4, token: 0, last: 0,
     userMoved: false, yMin: 0, yMax: 1, floatAmp: 0.05, n: 0,
     holo: 0, holoTarget: 0, fadeRate: 0.95 };   // 点云预览状态（首帧 loop 同步执行前就要就绪）；userMoved=等待期用户是否手动动过镜头
+
+  /* ---------------- 切站状态机（P0.1，viewer/state/station-machine.js） ----------------
+     站场生命周期（idle/loading/holo/ready/error）由纯状态机唯一拥有：epoch 取代多套序号，
+     exit 动作由 smApplyActions 统一落成真实副作用（取消缓动 / 停全息 / 清点云 / 重置镜头 /
+     点云淡出 / 启动全息 / 推进相机）。业务回调只 smSend(event)，不再各自零散操作这些函数。 */
+  var SM_NS = (typeof window !== 'undefined' && window.PF_STATE) || null;
+  var StationMachine = SM_NS ? SM_NS.StationMachine : null;
+  var stationMachine = StationMachine ? StationMachine.create() : null;
+  function smApplyActions(actions) {
+    if (!actions || !actions.length) return;
+    for (var i = 0; i < actions.length; i++) {
+      var a = actions[i];
+      if (!a || !a.type) continue;
+      if (a.type === 'cancelCamAnim') { try { cancelCamAnim(); } catch (e) {} }
+      else if (a.type === 'stopHolo') { try { pfHoloStop(true); } catch (e) {} }
+      else if (a.type === 'clearPreview') { try { pfClearPreview(); } catch (e) {} }
+      else if (a.type === 'resetView') {
+        pfPreview.userMoved = false;
+        pfView.userMoved = false; pfView.autoAdvance = true; pfView.advancing = false;
+        pfView.inOverview = false; pfView.stationId = '';
+        window.__pfPreviewShownFor = '';
+      }
+      else if (a.type === 'markUserMoved') {
+        pfPreview.userMoved = true;
+        pfView.userMoved = true; pfView.autoAdvance = false; pfView.advancing = false;
+      }
+      else if (a.type === 'fadePreview') { try { pfFadePreview(!!a.fast); } catch (e) {} }
+      else if (a.type === 'enterHolo') { try { pfHoloStart(a.kind === 'short', true); } catch (e) {} }
+      else if (a.type === 'advanceFinal') { try { pfAdvanceToFinal(pfHolo.advanceDur); } catch (e) {} }
+    }
+  }
+  function smSend(ev) {
+    if (!stationMachine) return null;
+    var res = stationMachine.dispatch(ev);
+    if (res && res.actions && res.actions.length) smApplyActions(res.actions);
+    return res;
+  }
   // 让出主线程一帧：先等 rAF（主循环渲染一帧、处理输入事件），再排一个宏任务，保证真正画过一帧后继续。
   // 兜底 20ms：WebView 未显示/后台节流时 rAF 可能长时间不回调，旧值 80ms 会让分片预热退化成每片空等 80ms
   // （ZX-04 有 43 个材质分片 → 预热被拖到 ~4s，模型迟迟不出现）。
@@ -14316,8 +14550,10 @@
         if (pfHolo.hasBg) { scene.background = pfHolo.bg; scene.fog = pfHolo.fog; }
         if (typeof sky !== 'undefined' && sky) sky.visible = !!pfHolo.skyVis;
         if (typeof deepBgG !== 'undefined' && deepBgG) deepBgG.visible = !!window.__pfDeepBg;
-        // 实体化完成：相机从初始概览平滑推进到站点配置视角（用户手动操作过则跳过）
-        try { pfAdvanceToFinal(pfHolo.advanceDur); } catch (eAdv) {}
+        // 实体化完成：相机推进与进入 ready 态由状态机 HOLO_DONE 迁移统一执行（advanceFinal 动作）
+        var smHolo = null;
+        try { smHolo = smSend({ type: 'HOLO_DONE', id: window.__pfCurrentStation || '' }); } catch (eSm) {}
+        if (!smHolo) { try { pfAdvanceToFinal(pfHolo.advanceDur); } catch (eAdv) {} }
         pfReply({ type: 'pf-holo-done', id: window.__pfCurrentStation || '' });
       }
     } else if (pfHolo.phase === 'fade') {
@@ -14561,8 +14797,9 @@
   }
   PF.markUserMoved = function () {
     if (!VIEWER) return;
-    pfPreview.userMoved = true;
-    pfView.userMoved = true; pfView.autoAdvance = false; pfView.advancing = false;
+    // 用户真实操作镜头：markUserMoved 动作统一置 userMoved/autoAdvance/advancing（与状态机字段一致）
+    var smR = smSend({ type: 'USER_CAMERA' });
+    if (!smR || !smR.accepted) { pfPreview.userMoved = true; pfView.userMoved = true; pfView.autoAdvance = false; pfView.advancing = false; }
     clearTimeout(applyStationView._dv);
     if (diveAnim) { cancelAnimationFrame(diveAnim); diveAnim = null; }
   };
@@ -14584,6 +14821,8 @@
         matDetail: pfHolo.mat ? pfHolo.mat.uniforms.uDetail.value : -1 }
     };
   };
+  // 切站状态机只读快照（探针 / 门禁断言用：phase / epoch / stationId / previewShown / userMoved / holoKind）
+  PF.getMachineState = function () { return stationMachine ? stationMachine.getState() : null; };
   // 站点相机参数（预览点云与真实场景共用，保证点云切到真实场景时镜头完全一致、无跳变）
   function stationViewParams(id, cfg, ui, realBB) {
     const siteCam = ui ? normSiteCam(ui && ui.siteCam) : siteCamOf(id);
@@ -14804,6 +15043,7 @@
         applyCam();
       } else setCam(vp.overview);
       window.__pfPreviewShownFor = id;
+      try { smSend({ type: 'PREVIEW_SHOWN', id: id }); } catch (ePsm) {}
       return true;
     }).catch(function () { return false; });
   }
@@ -16170,17 +16410,9 @@
 
     function doSwitch(id, cfg, seq, t0) {
       if (seq !== stationSeq) return Promise.resolve();
-      // 旧站残留的俯冲 / 缓动 / 自动旋转仍在写 cam，会把新站概览镜头拽走：切站开始先统一取消
-      try { cancelCamAnim(); } catch (eCa) {}
-      // 目标站在后台预加载中且已提前显示点云：保留点云与用户在此期间的手动操作，不重置镜头状态
+      // 切站时的清理（取消相机缓动 / 停全息 / 清点云 / 重置镜头标记）已由状态机 SWITCH 迁移的
+      // 动作统一执行；这里只判定目标站是否已在展示点云（等待后台构建期间用户可继续操作点云）
       var previewActiveForId = !!(window.__pfPreviewShownFor === id && pfPreview.pts && pfPreview.target > 0);
-      pfHoloStop(true);   // 上一次整场全息生成若仍在播放，先收尾恢复真实网格
-      if (!previewActiveForId) {
-        try { pfClearPreview(); } catch (ePv) {}
-        pfPreview.userMoved = false;   // 每次进站重新判断"等待期用户是否手动操作过镜头"
-        pfView.userMoved = false; pfView.autoAdvance = true; pfView.inOverview = false; pfView.stationId = '';
-        window.__pfPreviewShownFor = '';
-      }
       var cached = stationCache[id];
       if (cached) {
         touchStationLRU(id);
@@ -16197,10 +16429,13 @@
           var ta = performance.now();
           applyStationView(id, cfg.model, true);
           var tb = performance.now();
-          // 命中缓存也可能是在等待后台预构建时已经显示过本站点云（点击时预加载还在建）：必须先让点云淡出，
-          // 否则短版全息结束后实心场景上会一直叠着一层粒子（表现为“加载完了但还有粒子”）
-          try { pfFadePreview(true); } catch (ePvf) {}
-          pfHoloStart(true, true);
+          // 命中缓存：点云淡出（快速）+ 短版全息由状态机 BUILD_DONE 迁移统一执行；
+          // 等待后台预构建期间已显示过本站点云时同样先淡出，避免实体上残留粒子
+          var smShown = smSend({ type: 'BUILD_DONE', id: id, epoch: seq });
+          if (!smShown) {
+            try { pfFadePreview(true); } catch (ePvf) {}
+            pfHoloStart(true, true);
+          }
           var tc = performance.now();
           requestAnimationFrame(function () {
             if (seq !== stationSeq) return;
@@ -16210,7 +16445,11 @@
               buildMs: Math.round(tb - ta + tc - tb), totalMs: Math.round(performance.now() - t0),
               prof: { holo: window.__pfProfHolo || null, warm: window.__pfProfWarm || null } };
             pfReply({ type: 'pf-viewer-switched', id: id, cached: true });
-            if (!pfHolo.on) { pfReply({ type: 'pf-holo-done', id: id }); try { pfAdvanceToFinal(900); } catch (eA) {} }
+            if (!pfHolo.on) {
+              pfReply({ type: 'pf-holo-done', id: id });
+              // 空场景未启动全息：直接进入 ready（advanceFinal 动作按缩短版时长推进相机）
+              smSend({ type: 'HOLO_DONE', id: id, epoch: seq });
+            }
             schedulePreload(1600);
           });
         };
@@ -16309,8 +16548,13 @@
               }
               c.warm = true; c.state = 'ready'; preloadState[id] = 'ready';
               c.w.visible = true; c.m.visible = true;
-              try { pfFadePreview(); } catch (ePv3) {}   // 真实场景即将接管：点云原地淡出，全息/实体在相同镜头下接替
-              pfHoloStart(false, true);   // 首次生成：完整两段式动画（上面已分片预热编译，跳过重复 compile）
+              // 真实场景接管：点云原地淡出 + 首次完整两段式全息由状态机 BUILD_DONE 迁移统一启动
+              // （分片预热已完成，enterHolo 动作带 skipCompile 语义，不重复 compile）
+              var smCold = smSend({ type: 'BUILD_DONE', id: id, epoch: seq });
+              if (!smCold) {
+                try { pfFadePreview(); } catch (ePv3) {}
+                pfHoloStart(false, true);
+              }
               var t2 = performance.now();
               return new Promise(function (res) {
                 requestAnimationFrame(function () {
@@ -16321,8 +16565,11 @@
                       prof: { saved: window.__pfProfSaved || null, fbx: window.__pfProfFbx || null, holo: window.__pfProfHolo || null,
                         warm: window.__pfProfWarm || null, decodes: (window.__pfProf && window.__pfProf.decodes) || [] } };
                     pfReply({ type: 'pf-viewer-switched', id: id });
-                    // 场景为空等情况下全息层未启动：立刻回执完成并推进相机，避免上层加载层 HUD 干等
-                    if (!pfHolo.on) { pfReply({ type: 'pf-holo-done', id: id }); try { pfAdvanceToFinal(1250); } catch (eA2) {} }
+                    // 场景为空等情况下全息层未启动：立刻回执完成并推进相机（状态机 HOLO_DONE 迁移），避免上层加载层 HUD 干等
+                    if (!pfHolo.on) {
+                      pfReply({ type: 'pf-holo-done', id: id });
+                      smSend({ type: 'HOLO_DONE', id: id, epoch: seq });
+                    }
                     publishCached(id);
                     schedulePreload(1600);
                   }
@@ -16342,20 +16589,18 @@
       var cfg = window.GAS_DATA && window.GAS_DATA.get(id);
       if (!cfg || !cfg.model) return;
       try { loopSchedule(); } catch (e0) {}   // 切站/点云/全息都依赖主循环：进站前确保 rAF 已恢复
-      var seq = ++stationSeq;
+      // 切站生命周期（epoch 统一递增与代次失效）由状态机拥有；旧站的俯冲/缓动/自动旋转取消、
+      // 点云清理、userMoved/autoAdvance 重置都作为 SWITCH 迁移的 exit 动作统一执行（见 smApplyActions）。
+      // 切到不同站场时按站重置镜头生命周期：上一站「用户手动调过镜头」的标记不能带到新站。
+      var newStation = (id !== pfView.stationId && id !== window.__pfCurrentStation);
+      var previewActive = !!(window.__pfPreviewShownFor === id && pfPreview.pts && pfPreview.target > 0);
+      var cachedEntry = stationCache[id];
+      if (cachedEntry && cachedEntry.incomplete) cachedEntry = null;   // 残缺缓存将在下方丢弃，按冷路径处理
+      var smSwitch = smSend({ type: 'SWITCH', id: id, cached: !!cachedEntry, warm: !!(cachedEntry && cachedEntry.warm), previewActive: previewActive });
+      var seq = smSwitch ? smSwitch.state.epoch : ++stationSeq;
+      stationSeq = seq;
       var t0 = performance.now();
       window.__pfPendingStation = id;   // 目标站排队/构建中：上层重复的 resume(id) 不会把它当成"切到了别的站"而清掉正在显示的点云
-      // 用户已经点了别的站：上一站残留的自动旋转 / 俯冲 / 缓动立刻停掉，别让它们把新站镜头拽走
-      try { cancelCamAnim(); } catch (eCs) {}
-      // 切到不同站场时按站重置镜头生命周期：上一站「用户手动调过镜头」的标记不能带到新站，
-      // 否则目标站点云预览与真实场景都会沿用上一站机位、且不再自动推进到本站配置视角
-      // （首站没有上一站状态所以正常，后续站点中「后台预构建中」的目标时必现）。
-      var newStation = (id !== pfView.stationId && id !== window.__pfCurrentStation);
-      if (newStation) {
-        pfPreview.userMoved = false;
-        pfView.userMoved = false;
-        pfView.autoAdvance = true;
-      }
       // 目标站的预览包围盒已就绪时，立刻把镜头放到本站初始概览机位：
       // 避免点云/模型加载期间画面仍停在上一站角度与距离（并让窗口 resize 重算也基于本站包围盒）
       var rec0 = window.PF_STATIONS && window.PF_STATIONS[id];
