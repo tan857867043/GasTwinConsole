@@ -37,28 +37,39 @@
 | `test/device-link.test.mjs` | `DeviceLink` 单测（建连超时 / 取消 / socket 身份 / line 分帧 / 拼包 / 64KB / raw / unsolicited / 重连退避 / 手动断开 / sim） |
 | `test/manifest.test.mjs` | 清单生成器单测（loadStations / buildManifest / writeManifest / computeSourceHash 固定 23 文件 + 缺文件确定性 + `SOURCE_FILES` 口径断言（23 项 / 分组顺序 / 排除 vendor / 每目录至少一项 / 相对路径正斜杠）+ 与 `desktop/main.js` 的漂移守卫） |
 | `test/check-static-order.test.mjs` | `check_static` 查看器脚本顺序断言的**负向验证**：把真实 `tools/check_static.mjs` 复制到临时根 + 最小夹具，覆盖顺序正确放行（含 `?v=` 查询串）、`geo-ladder` 先于 `geo-basic`、parts 排到 `pf-app.js` 之后、缺引用、只写在 HTML 注释里、重复引用、缺 `pf-app.js`、缺 `three.min.js`、`three.min.js` 排在 parts 之后共 8 种情形 |
-| `Content/manifest.json` | 当前源码 Content 清单（生成产物，当前齐全 1 站 WZ-05，缺 5 站） |
+| `Content/manifest.json` | 当前源码 Content 清单（生成产物，`schemaVersion: 2`，当前齐全 3 站 PJ-03 / ZX-04 / WZ-05，缺 3 站 CK-01 / NB-02 / WP-06；含 `glb` 与 `assets` GLB 资产索引） |
 
 ## 契约与口径
 
-### `Content/manifest.json`（schemaVersion = 1）
+### `Content/manifest.json`（schemaVersion = 2；无 GLB 时为 1）
 
 ```json
 {
-  "schemaVersion": 1,
+  "schemaVersion": 2,
   "generatedAt": "ISO 时间",
   "stations": [
     { "code": "CK-01", "complete": false, "pkg": null, "res": null },
-    { "code": "WZ-05", "complete": true,
-      "pkg": { "name": "WZ-05.pkg", "size": 195634, "sha256": "<64 hex>" },
-      "res": { "name": "WZ-05.res", "size": 70263537, "sha256": "<64 hex>" } }
+    { "code": "PJ-03", "complete": true,
+      "pkg": { "name": "PJ-03.pkg", "size": 187359, "sha256": "<64 hex>" },
+      "res": { "name": "PJ-03.res", "size": 22903858, "sha256": "<64 hex>" },
+      "glb": { "name": "PJ-03.glb", "size": 6282920, "sha256": "<64 hex>" } }
   ],
-  "missing": ["CK-01", "…"]
+  "missing": ["CK-01", "NB-02", "WP-06"],
+  "assets": {
+    "generatedAt": "ISO 时间",
+    "pipeline": "editor-GLB → dedup/instance/join/prune → WebP(<=2K) → meshopt",
+    "PJ-03": { "name": "PJ-03.glb", "bytes": 6282920, "sha256": "<64 hex>",
+      "triangles": 129740, "drawCalls": 29, "textures": 14, "maxTex": 2048,
+      "extensionsUsed": ["EXT_meshopt_compression", "EXT_texture_webp", "KHR_mesh_quantization"],
+      "extensionsRequired": ["…同 extensionsUsed…"], "alerts": [],
+      "sourceBytes": 39627736, "sourceSha256": "<64 hex>" }
+  }
 }
 ```
 
 - 站场代号来自 `station-data.js` 的 `GAS_DATA.stations[].code`（`CK-01`/`NB-02`/`PJ-03`/`ZX-04`/`WZ-05`/`WP-06`）。
 - `complete` 要求 `<code>.pkg` 与 `<code>.res` 同时存在；缺失侧为 `null`。
+- `glb` 字段由 `gen_content_manifest.mjs` 扫描 `<code>.glb` 写入；`assets` 段由 `tools/assets/convert_stations.mjs` 写入（GLB 体积/哈希/预算/扩展），`gen_content_manifest.mjs` 生成清单时通过 `prevAssets` 原样保留，不因重生成清单丢失。
 - 缺站资源包属于真实数据状态（A-01 决策项），清单如实记录；`verify_release` 对缺站只告警。
 
 ### `Engine/VERSION.txt` 与 `sourceHash`
@@ -86,7 +97,7 @@ dist/川渝输气管网数字孪生监控台/
 
 ### 校验口径（`verify_release.mjs`）
 
-- 硬失败：交付目录 / Engine 缺失、`VERSION.txt` 缺失或缺字段、`manifest.json` 缺失 / 解析失败 / `schemaVersion !== 1`、清单文件缺失 / size 或 sha256 不一致 / 文件名异常、complete 标志不一致、齐全站数为 0。
+- 硬失败：交付目录 / Engine 缺失、`VERSION.txt` 缺失或缺字段、`manifest.json` 缺失 / 解析失败 / `schemaVersion` 不是 1 或 2、清单文件（`pkg`/`res`/`glb`）缺失 / size 或 sha256 不一致 / 文件名异常、complete 标志不一致、齐全站数为 0；`schemaVersion=2` 时还失败于：站有 GLB 但 `manifest.assets` 缺索引、GLB 文件缺失或哈希/体积与 `assets` 不一致、GLB 超预算（>15MB / drawCalls >120 / maxTex >2048）、`<code>.pkg` 的 `assets.schemaVersion !== 2` 或 `assets.sha256` 与 GLB 不一致。
 - 告警（`--strict` 时升为失败）：缺站资源包、`@electron/asar` 或 `dist/win-unpacked/resources/app.asar` 缺失、app.asar 内 `index.html` / `js/app.js` / `desktop/main.js` sha256 与源码不一致（提示重新 `npm run dist`）。
 - 退出码：0 通过（可带告警）；1 硬失败或 `--strict` 下有告警。
 
@@ -107,7 +118,7 @@ dist/川渝输气管网数字孪生监控台/
 
 1. `node tools/check_static.mjs` PASS。
 2. `node --test` 全绿（2026-12-23 第五轮实测 **64 项 / 64 通过 / 0 失败**，含 `device-link`、`manifest`（固定 23 文件 + 覆盖面口径 + `SOURCE_FILES` 漂移守卫）、`diag-export`、`ipc-export-diag`（7 项，含 smoke 载荷口径）、`check-static-order`（8 项负向）、`shell` 等）。**注意**：本机 Node v22.23.4 下 `node --test test/`（目录参数）会报 `Cannot find module ...\test`，故 `test:unit` 使用 `node --test`（自动发现 `test/**/*.test.mjs`）。
-3. `node tools/gen_content_manifest.mjs` 写出 `Content/manifest.json`：站场 6、齐全 1（WZ-05）、缺包 5（CK-01, NB-02, PJ-03, ZX-04, WP-06）。
+3. `node tools/gen_content_manifest.mjs` 写出 `Content/manifest.json`：站场 6、齐全 3（PJ-03、ZX-04、WZ-05）、缺包 3（CK-01, NB-02, WP-06）；存在 `<code>.glb` 时 `schemaVersion=2` 并保留 `assets` 段（GLB 哈希/预算）。
 4. `node tools/make_release.mjs`（无 `--allow-demo`）：源 Content 缺站 → exit 1，交付目录 mtime / 文件清单不变（已实测）。
 5. `node tools/verify_release.mjs --dir <交付目录>`：正常交付 PASS（缺站仅告警）；`--strict` 下缺站 / asar 陈旧 → exit 1。
 6. `npm run verify`：static + ui（40 项）+ shots（6 视图）+ smoke + detail 全绿（由主理人执行，避免 Electron 单实例锁冲突）。2026-12-23 第四轮实测：static 1.1 s / ui 18.0 s / shots 25.2 s / smoke 2.9 s / detail 12.3 s，总 60 s；shots 差异提示 0、`pageErrors` 0。**smoke 现含诊断包真机 IPC 往返**：`SMOKE_RESULT.checks.diag = {ok, path(basename), verified, error}`，经 `dt.app.exportDiag({smoke:true, marker:'SMOKE_DIAG'})` 落盘 → 回读校验 → 删除临时文件，失败即入 `out.errors` 并使 `out.ok=false`（即 smoke 步骤会红）。
@@ -122,7 +133,7 @@ dist/川渝输气管网数字孪生监控台/
 
 ## 已知限制
 
-- 当前源码 `Content/` 仅 `WZ-05` 齐全（`Content/*.res` 走 git-lfs）；缺 5 站包，`make_release` 默认拦截（A-01 决策项，不擅自补包）。
+- 当前源码 `Content/` 齐全 3 站（PJ-03、ZX-04、WZ-05；`Content/*.res` 走 git-lfs）；缺 3 站包（CK-01、NB-02、WP-06），`make_release` 默认拦截（A-01 决策项，不擅自补包）。
 - 交付目录代码签名未做（B-04），已在 `交付说明.txt` 记为已知限制。
 - `dist/win-unpacked` 可能落后于源码：`verify_release` 的 asar 比对会告警，交付前必须重新 `npm run dist`（或直接 `release.bat`）。
 - 安全软件（360 文件过滤驱动等）长时间锁住 `dist/win-unpacked/resources/app.asar` 时：`build_release.mjs` 自动回退，交付目录是新构建、旧 `dist/win-unpacked` 保持残缺不动；此时 `verify_release` 的 asar 比对仍读旧目录，会报 2 条陈旧告警（脚本追加「交付目录 app.asar 自检」核对真实交付物）。锁释放/重启后自动回到常规模式。
@@ -137,3 +148,4 @@ dist/川渝输气管网数字孪生监控台/
 | 2026-12-23 | 第五轮 smoke 补强：`desktop/main.js` 的 `runSmokeTest()` 增诊断包真机 IPC 往返断言（`dt.app.exportDiag({smoke:true, marker:'SMOKE_DIAG', ts:'fixed'})` → 校验 `path` 在 `logDir()`、basename 合 `diag-YYYYMMDD-HHMMSS(-n)?.json`、文件存在、回读 `smoke/marker` → 删除临时文件），摘要写 `SMOKE_RESULT.checks.diag = {ok, path(basename), verified, error}` 并参与 `out.ok`，失败入 `out.errors`；`test/ipc-export-diag.test.mjs` 6 → 7 项（同口径纯 Node 断言，防 smoke 判定条件漂移）；`node --test` 64 项全绿；**未跑** `npm run verify`（主理人执行） | backend |
 | 2026-12-23 | 打包工具：新增 `tools/build_release.mjs` + 根目录 `release.bat`（`package.json` 增 `build:release`）——一条命令完成预检/门禁/electron-builder/make_release/verify_release；旧 `dist/win-unpacked` 被锁时自动回退 `dist/_build-<ts>` + 临时 make_release + robocopy /MIR + 交付 asar 自检；`--out` / `--skip-gate` / `--skip-verify` / `--allow-demo` / `--no-fallback`；日志 `artifacts/release/`；实测回退模式 exit 0（完整 196.8 s / `--skip-gate` 131.8 s） |
 | 2026-12-23 | 第五轮 V-05 收尾：`SOURCE_FILES` 扩到**全部第一方运行时源文件 23 项**（入口 html → 样式 `css/app.css`/`css/viewer.css` → 展示端 `js/app.js|comm|shell|link` → `管道程序化建模工具.html` → `viewer/parts/geo-{basic,path,vessel,ladder}.js` → `viewer/pf-app.js` → `viewer/sky|ui-v1|ui-v2|ui-v3|shot-mode|audit-mode.js` → `desktop/main|device-link|preload|diag-export.js`；**排除** vendor `three.min.js`/`pako.js`/`utif.js`/`fbx-loader.js`），`desktop/main.js` 同步；`test/manifest.test.mjs` 改为固定 23 文件 + 缺文件确定性 + **覆盖面口径断言**（23 项去重 / 分组顺序 / vendor 不入选 / 每目录至少一项 / 相对路径正斜杠）+ 两处 `SOURCE_FILES` **漂移守卫**；`tools/check_static.mjs` 新增 `checkViewerScriptOrder()`（剥 HTML 注释解析 `<script src="viewer/…">` 顺序：4 个 parts 各一次、都在 `pf-app.js` 之前、`geo-basic` 先于 `geo-path`/`geo-ladder`、**`viewer/three.min.js` 各一次且先于全部 parts**，不做 parts 连续约束）；新增 `test/check-static-order.test.mjs` **8 项负向验证**（证明门禁真会红，含 three 缺失/后置）；实测 `npm run check` PASS(16 JS files) / `node --test` 63 项全绿；**未跑** `npm run verify`（主理人执行）；`Content/manifest.json` 与未跟踪 `PJ-03/ZX-04` 包未动，`dist/win-unpacked` 的 `VERSION.txt.sourceHash` 属陈旧值需重新 `npm run dist` | backend |
+| 2026-12-23 | 文档漂移修正（只改文档，不动代码）：`Content/manifest.json` 描述与示例更新为实际 `schemaVersion=2`（含 `glb` 与 `assets` 段、`prevAssets` 保留口径）；齐全站数由 1 站 WZ-05 更正为 3 站（PJ-03 / ZX-04 / WZ-05）、缺 3 站（CK-01 / NB-02 / WP-06）；`verify_release` 硬失败补 `schemaVersion` 允许 1 或 2 与 GLB `assets` 哈希/体积/预算（>15MB、drawCalls >120、maxTex >2048）及 `.pkg.assets` 一致性校验口径；验收点 3 与已知限制同步 | backend |
