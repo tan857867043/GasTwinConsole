@@ -766,6 +766,8 @@ app.on('web-contents-created', (_e, contents) => {
       webPreferences.webSecurity = true;
       webPreferences.allowRunningInsecureContent = false;
       webPreferences.experimentalFeatures = false;
+      // 进站俯冲期间查看器被地图层遮挡，仍需在后台推进预热/全息转场 rAF，避免首帧被节流到 1fps
+      webPreferences.backgroundThrottling = false;
     } catch (err) {
       try { event.preventDefault(); } catch (e2) {}
     }

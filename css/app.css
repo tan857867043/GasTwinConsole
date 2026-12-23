@@ -464,6 +464,7 @@ body.layout-confirm #side .wk-legend { visibility: hidden; }
   transition: transform .34s cubic-bezier(.2, .72, .2, 1); will-change: opacity, transform;
 }
 body:not(.detail-open) #detailView { z-index: 1; }
+body.entering #detailView { z-index: 3; opacity: .01; }
 .detail.open { pointer-events: auto; transform: none; }
 .dt-body { flex: 1; min-height: 0; position: relative; overflow: hidden; }
 /* 详情视图铺满全屏（三维舞台延伸到标题栏后方，与总览页一致，标题栏背景透明渐变直接透出场景） */

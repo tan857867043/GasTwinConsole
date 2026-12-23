@@ -14553,7 +14553,7 @@
     var __h0 = performance.now(), __hPrep = 0, __hLut = 0, __hCompile = 0, __hSrcs = 0;
     // 时长分档（P0.5 / I-3）：热切短版 ≤0.8s、冷切完整版 ≤1.6s；全息是非阻塞装饰层，任意用户输入立即跳过（pfHoloSkip）
     pfHolo.doneSent = false;
-    if (short) { pfHolo.durIn = 300; pfHolo.durHold = 40; pfHolo.durSolid = 340; pfHolo.durFade = 120; pfHolo.advanceDur = 620; }
+    if (short) { pfHolo.durIn = 220; pfHolo.durHold = 20; pfHolo.durSolid = 260; pfHolo.durFade = 90; pfHolo.advanceDur = 560; }
     else { pfHolo.durIn = 900; pfHolo.durHold = 140; pfHolo.durSolid = 760; pfHolo.durFade = 220; pfHolo.advanceDur = 820; }
     // 系统要求减少动态效果：扫描/实体化压缩成极短的淡入（仍回传 holo-done，不改变流程）
     if (pfReducedMotion) { pfHolo.durIn = 80; pfHolo.durHold = 0; pfHolo.durSolid = 140; pfHolo.durFade = 80; pfHolo.advanceDur = 1; }

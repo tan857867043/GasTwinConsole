@@ -1692,6 +1692,8 @@
     // 先让底图持续拉近到站点，再显示站点模型；模型已预载，出现时无需等待
     warpAt(canvasOX + sx, canvasOY + sy);
     mapView.classList.add('diving');
+    // 俯冲期间让详情层以极低不透明度压在总览之上：既不影响地图观看，也避免查看器被遮挡后 rAF 被节流
+    if (!detailOpen) document.body.classList.add('entering');
     diveZi = 12;
     zoomAnim = null; inertia = null;
     warmStationTiles(s);
@@ -2396,6 +2398,7 @@
     }
     detailView.classList.add('open');
     detailView.setAttribute('aria-hidden', 'false');
+    document.body.classList.remove('entering');
     document.body.classList.add('detail-open');
     // 面板位置/宽度就绪后把安全区告诉查看器（scale 过渡结束后再补一次，避免取到缩放中的尺寸）
     postViewerInsets();
@@ -2422,6 +2425,7 @@
     var navClose = navSend({ type: 'CLOSE' });
     if (!navClose) detailSeq++;
     cancelDetailTimers();
+    document.body.classList.remove('entering');
     if (enterTimer) { clearTimeout(enterTimer); enterTimer = null; }
     if (sceneTimer) { clearTimeout(sceneTimer); sceneTimer = 0; }
     if (warpTimer) { clearTimeout(warpTimer); warpTimer = 0; var wEl = $('#warp'); if (wEl) wEl.classList.remove('on'); }
