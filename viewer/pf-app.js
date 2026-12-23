@@ -5307,6 +5307,7 @@
 
   // 用户任意输入立即跳过全息动画（P0.5 / I-3）：capture 阶段先结束装饰层，再走正常交互处理
   function pfHoloOnUserInput() {
+    try { loopSchedule(); } catch (eWake) {}
     if (VIEWER && pfHolo && pfHolo.on) {
       try { pfHoloSkip(); } catch (eHS) {}
       try { smSend({ type: 'USER_CAMERA' }); } catch (eHS2) {}
@@ -5315,6 +5316,7 @@
   renderer.domElement.addEventListener('pointerdown', pfHoloOnUserInput, true);
   renderer.domElement.addEventListener('wheel', pfHoloOnUserInput, { capture: true, passive: true });
   window.addEventListener('keydown', function (ev) {
+    try { loopSchedule(); } catch (eWakeK) {}
     if (!VIEWER || !pfHolo || !pfHolo.on) return;
     if (ev.key === 'Escape' || ev.key === ' ' || ev.key === 'ArrowUp' || ev.key === 'ArrowDown' || ev.key === 'ArrowLeft' || ev.key === 'ArrowRight') {
       try { pfHoloSkip(); } catch (eHS3) {}
@@ -13745,7 +13747,7 @@
     // 视口变化且用户尚未手动操作时，重新计算当前初始概览取景距离
     try { pfOnViewportResize(); } catch (e) {}
   }
-  window.addEventListener('resize', resize);
+  window.addEventListener('resize', function () { resize(); try { loopSchedule(); } catch (eWr) {} });
   var viewerPaused = false;   // 详情关闭时由上层页面通知暂停渲染
   /* 自适应质量 + 降级矩阵（V-03）：帧间隔持续偏高就降档，流畅时逐级恢复；只在 viewer 模式生效，编辑器保持全质量。
    * 档位效果（applyQuality 管像素比/AO/阴影贴图尺寸，postRender 管 SSR/Bloom/FXAA 的 pass 门控，不改写 post.bloomOn / ssr.enabled）：
@@ -13788,7 +13790,7 @@
     // 手动指定档位期间不做自适应（避免诊断/验收脚本刚设的档位被帧率采样改掉）
     if (!qAuto) { qLast = 0; qFrames = 0; qTime = 0; qCheck = now; return; }
     // 点云等待/分片预热阶段帧间隔天然偏长（着色器分片编译），同样不参与采样，避免把画质档位拉低
-    if ((pfHolo && pfHolo.on) || (pfPreview && (pfPreview.pts || pfPreview.target > 0))) { qLast = 0; qFrames = 0; qTime = 0; qCheck = now; return; }
+    if ((pfHolo && pfHolo.on) || (pfPreview && (pfPreview.pts || pfPreview.target > 0)) || pfIdleMode) { qLast = 0; qFrames = 0; qTime = 0; qCheck = now; return; }
     if (qLast) { qFrames++; qTime += Math.min(100, now - qLast); }
     qLast = now;
     if (now - qCheck < 1800 || qFrames < 20) return;
@@ -13835,7 +13837,23 @@
     return false;
   }
   var loopRaf = 0, loopOn = false;
+  /* 按需渲染（P2 / E-2）：查看器空闲（无全息 / 无点云 / 相机静止 / 无环境重拍）时把 rAF 降频为低频定时
+     刷新（600ms 一帧），交互/动画到来时由 loopSchedule 立即恢复 60fps；编辑器模式不降频。 */
+  var idleTimer = 0, pfIdleMode = false, PF_IDLE_TICK_MS = 600;
+  function viewerIdle() {
+    if (!VIEWER || viewerPaused) return false;
+    if (window.__pfKeepAlive) return false;
+    if (pfHolo && pfHolo.on) return false;
+    if (pfPreview && pfPreview.pts) return false;
+    if (diveAnim || orbitInertiaRaf || zoomDamp) return false;
+    if (typeof glideCam !== 'undefined' && glideCam && glideCam.raf) return false;
+    if (envDirty) return false;
+    if (pfView && pfView.advancing) return false;
+    return true;
+  }
   function loopSchedule() {
+    if (idleTimer) { clearTimeout(idleTimer); idleTimer = 0; }
+    pfIdleMode = false;
     if (loopRaf) return;
     if (loopPausedNow()) { loopOn = false; return; }
     loopOn = true;
@@ -13843,6 +13861,8 @@
   }
   function loopStop() {
     if (loopRaf) { try { cancelAnimationFrame(loopRaf); } catch (e) {} loopRaf = 0; }
+    if (idleTimer) { clearTimeout(idleTimer); idleTimer = 0; }
+    pfIdleMode = false;
     loopOn = false;
     qLast = 0; qFrames = 0; qTime = 0;
   }
@@ -13916,6 +13936,11 @@
     // 三维网格光场：贴着当前站场地面标高（groundY 随切站变化），高亮中心跟随观察目标
     if (deepBgG && deepBgG.visible) pfDeepGridSync();
     postRender();
+    if (viewerIdle()) {
+      pfIdleMode = true;
+      if (loopRaf) { try { cancelAnimationFrame(loopRaf); } catch (eI0) {} loopRaf = 0; }
+      idleTimer = setTimeout(function () { idleTimer = 0; pfIdleMode = false; loop(performance.now()); }, PF_IDLE_TICK_MS);
+    }
   }
   loop(performance.now());
   // 页面重新可见时恢复主循环（隐藏期间 rAF 停调度；viewer 暂停中由 loopPausedNow 拦截）
@@ -14862,6 +14887,7 @@
   }
   PF.markUserMoved = function () {
     if (!VIEWER) return;
+    try { loopSchedule(); } catch (eWm) {}
     // 用户真实操作镜头：markUserMoved 动作统一置 userMoved/autoAdvance/advancing（与状态机字段一致）
     var smR = smSend({ type: 'USER_CAMERA' });
     if (!smR || !smR.accepted) { pfPreview.userMoved = true; pfView.userMoved = true; pfView.autoAdvance = false; pfView.advancing = false; }
