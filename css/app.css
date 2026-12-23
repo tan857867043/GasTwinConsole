@@ -134,7 +134,8 @@ body.desktop .win-ctrl { display: flex; align-items: center; gap: 2px; margin-le
 #winClose:hover { background: #c42b1c; color: #fff; }
 
 /* 官方标题栏装饰贴图（取自山海鲸原型「大标题.png」，1889×81 透明底）：整条顶栏的梯形牌 + 2 条橙色斜纹 + 两侧科技线条 + 角标一体成型 */
-.hd-official { position: absolute; left: 0; top: 0; width: 100%; height: auto; z-index: 1; pointer-events: none; display: block; }
+.hd-official { position: absolute; left: 0; top: 0; width: 100%; height: var(--head-h); object-fit: cover; object-position: center top; z-index: 1; pointer-events: none; display: block; }
+/* 超宽/4K：贴图按标题栏高度裁切，避免装饰图纵向溢出压住面板 */
 /* 手搓装饰（SVG 顶带 / 斜纹 / 牌框 / 橙短条 / 光晕）已被官方贴图取代 */
 .hd-deco, .hd-stripes, .hd-dash, .hd-glow { display: none !important; }
 .hd-plate, .hd-plate-in { background: none; filter: none; padding: 0; clip-path: none; }
@@ -810,6 +811,15 @@ body.layout-confirm #detailView .dock-sub { visibility: hidden; }
 @keyframes toastOut { to { opacity: 0; transform: translateX(8px); } }
 
 /* ============ 响应式收紧 ============ */
+/* 低高度屏幕（1366×768 / 1280×720）：压缩标题栏与面板顶部留白，避免面板底部被裁切 */
+@media (max-height: 820px) {
+  :root { --head-h: 72px; }
+  .dock, .splitter, .dt-left, .dt-right { top: calc(var(--head-h) + 10px); bottom: 8px; }
+  .stage-head { top: calc(var(--head-h) + 10px); }
+  .stage-coord { top: calc(var(--head-h) + 14px); }
+  .skel-hud { top: calc(var(--head-h) + 10px); }
+  .sk-corner.tl, .sk-corner.tr { top: calc(var(--head-h) + 6px); }
+}
 @media (max-width: 1500px) {
   :root { --plate-h: 56px; }
   .hd-plate { width: 640px; }
