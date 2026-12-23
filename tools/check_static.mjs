@@ -8,7 +8,7 @@ import { fileURLToPath } from 'url';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const JS_FILES = [
-  'js/app.js', 'js/shell.js', 'js/comm.js', 'js/link.js', 'js/state/map-nav.js', 'js/state/data-snapshot.js', 'js/tiles/scheduler.js',
+  'js/app.js', 'js/shell.js', 'js/comm.js', 'js/link.js', 'js/state/map-nav.js', 'js/state/data-snapshot.js', 'js/state/camera-motion.js', 'js/tiles/scheduler.js',
   'desktop/main.js', 'desktop/device-link.js', 'desktop/preload.js', 'desktop/viewer-preload.js',
   'station-data.js', 'basemap-data.js', 'admin-data.js', 'viewer/pf-app.js',
   'viewer/parts/geo-basic.js', 'viewer/parts/geo-path.js',

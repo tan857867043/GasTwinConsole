@@ -19,6 +19,8 @@
   var MapNav = NAV_NS ? NAV_NS.MapNav : null;
   var navMachine = MapNav ? MapNav.create() : null;
   var DataSnap = NAV_NS ? NAV_NS.DataSnapshot : null;
+  var CamMotion = NAV_NS ? NAV_NS.CameraMotion : null;
+  if (!CamMotion) throw new Error('CameraMotion 未加载（检查 js/state/camera-motion.js 加载顺序）');
   var dataRevision = 0;
   function navState() { return navMachine ? navMachine.getState() : null; }
   function navSend(ev) {
@@ -61,18 +63,12 @@
     return function () { s = (s * 1664525 + 1013904223) >>> 0; return s / 4294967296; };
   }
 
-  /* ======================= 地图数学 ======================= */
-  var TILE = 256;
-  function lon2x(lon, z) { return (lon + 180) / 360 * TILE * Math.pow(2, z); }
-  function lat2y(lat, z) {
-    var s = Math.sin(lat * Math.PI / 180);
-    return (0.5 - Math.log((1 + s) / (1 - s)) / (4 * Math.PI)) * TILE * Math.pow(2, z);
-  }
-  function x2lon(x, z) { return x / (TILE * Math.pow(2, z)) * 360 - 180; }
-  function y2lat(y, z) {
-    var n = Math.PI - 2 * Math.PI * y / (TILE * Math.pow(2, z));
-    return 180 / Math.PI * Math.atan(0.5 * (Math.exp(n) - Math.exp(-n)));
-  }
+  /* ======================= 地图数学（投影/平移/锚点缩放由 js/state/camera-motion.js 提供） ======================= */
+  var TILE = CamMotion.TILE;
+  function lon2x(lon, z) { return CamMotion.lon2x(lon, z); }
+  function lat2y(lat, z) { return CamMotion.lat2y(lat, z); }
+  function x2lon(x, z) { return CamMotion.x2lon(x, z); }
+  function y2lat(y, z) { return CamMotion.y2lat(y, z); }
 
   var canvas = $('#mapCanvas');
   var ctx = canvas.getContext('2d');
@@ -1447,31 +1443,19 @@
   // 平移范围限制：地图中心只能停在站场包围盒内（外扩 2% 余量），
   // 拖到任一方向边界即停住，不会把地图拖进没有数据的空白区域
   function panBounds() {
-    var lons = STATIONS.map(function (s) { return s.lon; });
-    var lats = STATIONS.map(function (s) { return s.lat; });
-    var minLon = Math.min.apply(null, lons), maxLon = Math.max.apply(null, lons);
-    var minLat = Math.min.apply(null, lats), maxLat = Math.max.apply(null, lats);
-    var padLon = (maxLon - minLon) * 0.02;
-    var padLat = (maxLat - minLat) * 0.02;
-    return {
-      loLon: minLon - padLon, hiLon: maxLon + padLon,
-      loLat: minLat - padLat, hiLat: maxLat + padLat
-    };
+    return CamMotion.boundsOf(STATIONS, 0.02);
   }
   function clampView() {
     if (!STATIONS.length) return;
-    var b = panBounds();
-    view.lon = clamp(view.lon, b.loLon, b.hiLon);
-    view.lat = clamp(view.lat, b.loLat, b.hiLat);
+    var p = CamMotion.clampGeo(view.lon, view.lat, panBounds());
+    view.lon = p.lon;
+    view.lat = p.lat;
   }
 
   function panByCanvas(dx, dy) {
-    var z = view.zoom;
-    var c = project(view.lon, view.lat, z);
-    c.x -= dx; c.y -= dy;
-    view.lon = x2lon(c.x, z);
-    view.lat = y2lat(c.y, z);
-    clampView();
+    var p = CamMotion.panGeo(view.lon, view.lat, view.zoom, dx, dy, panBounds());
+    view.lon = p.lon;
+    view.lat = p.lat;
   }
 
   function cancelIntro() {
@@ -1523,10 +1507,9 @@
         var mid = clientToCanvas((p2[0].x + p2[1].x) / 2, (p2[0].y + p2[1].y) / 2);
         var nz = clamp(pinch.zoom + Math.log2(dist / pinch.dist), ZMIN, ZMAX);
         view.zoom = nz;
-        var pg = project(pinch.geo.lon, pinch.geo.lat, nz);
-        view.lon = x2lon(pg.x - (mid.x - W / 2), nz);
-        view.lat = y2lat(pg.y - (mid.y - H / 2), nz);
-        clampView();
+        var np = CamMotion.anchorGeo(pinch.geo, nz, mid.x, mid.y, W, H, panBounds());
+        view.lon = np.lon;
+        view.lat = np.lat;
         lastInteract = performance.now();
         baseDirty = true;
         hoverPending = false;
@@ -1636,19 +1619,17 @@
       var diff = zoomAnim.target - view.zoom;
       if (Math.abs(diff) < 0.004) {
         view.zoom = zoomAnim.target;
-        var pg = project(zoomAnim.geo.lon, zoomAnim.geo.lat, view.zoom);
-        view.lon = x2lon(pg.x - (zoomAnim.mx - W / 2), view.zoom);
-        view.lat = y2lat(pg.y - (zoomAnim.my - H / 2), view.zoom);
-        clampView();
+        var pend = CamMotion.anchorGeo(zoomAnim.geo, view.zoom, zoomAnim.mx, zoomAnim.my, W, H, panBounds());
+        view.lon = pend.lon;
+        view.lat = pend.lat;
         zoomAnim = null;
         baseDirty = true;
       } else {
         var nz = view.zoom + diff * 0.26;
-        var p = project(zoomAnim.geo.lon, zoomAnim.geo.lat, nz);
         view.zoom = nz;
-        view.lon = x2lon(p.x - (zoomAnim.mx - W / 2), nz);
-        view.lat = y2lat(p.y - (zoomAnim.my - H / 2), nz);
-        clampView();
+        var pstep = CamMotion.anchorGeo(zoomAnim.geo, nz, zoomAnim.mx, zoomAnim.my, W, H, panBounds());
+        view.lon = pstep.lon;
+        view.lat = pstep.lat;
       }
       moved = true;
       lastInteract = now;

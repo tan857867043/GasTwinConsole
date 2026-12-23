@@ -79,7 +79,7 @@
 
 - 字段：`version=`（package.json）、`buildTime=`（ISO）、`commit=`（`git rev-parse --short HEAD`，失败 `unknown`）、`sourceHash=`、`electron=`（`node_modules/electron/package.json` 版本，缺失回退 devDependencies）。
 - `sourceHash` 口径（`computeSourceHash`）：覆盖面＝**全部第一方运行时源文件（23 项）**，按固定顺序
-  `index.html → css/app.css → css/viewer.css → js/app.js → js/comm.js → js/shell.js → js/link.js → 管道程序化建模工具.html → viewer.html → viewer/parts/geo-basic.js → viewer/parts/geo-path.js → viewer/parts/geo-vessel.js → viewer/parts/geo-ladder.js → viewer/pf-app.js → viewer/sky.js → viewer/ui-v1.js → viewer/ui-v2.js → viewer/ui-v3.js → viewer/shot-mode.js → viewer/audit-mode.js → desktop/main.js → desktop/device-link.js → desktop/preload.js → desktop/diag-export.js`
+  `index.html → css/app.css → css/viewer.css → js/app.js → js/comm.js → js/shell.js → js/link.js → js/state/map-nav.js → js/state/data-snapshot.js → js/state/camera-motion.js → 管道程序化建模工具.html → viewer.html → viewer/parts/geo-basic.js → viewer/parts/geo-path.js → viewer/parts/geo-vessel.js → viewer/parts/geo-ladder.js → viewer/pf-app.js → viewer/sky.js → viewer/ui-v1.js → viewer/ui-v2.js → viewer/ui-v3.js → viewer/shot-mode.js → viewer/audit-mode.js → desktop/main.js → desktop/device-link.js → desktop/preload.js → desktop/diag-export.js`
   （分组口径：入口 html → 样式 → 展示端 js → 编辑器 html → viewer parts → viewer 主程序/增强脚本 → desktop；**排除第三方 vendor** `viewer/three.min.js` / `pako.js` / `utif.js` / `fbx-loader.js`，也不含 `viewer/parts` 之外的新生成物；排序只服务确定性哈希，不要求等于 HTML 加载顺序，后者由 `check_static` 断言）。对每个文件依次 update `相对路径 + '\0'`、文件内容、`'\0'` 后取 sha256（64 位小写 hex）；读不到的文件按空内容参与（不抛异常）。`desktop/main.js` 开发模式的 `app:info.sourceHash` 用同一算法，两处 `SOURCE_FILES` 必须逐项一致（`test/manifest.test.mjs` 有漂移守卫，直接解析 `desktop/main.js` 的字面量与导出清单比对，并断言 23 项、分组顺序、vendor 不入选、每个目录至少一项）。
 - 口径变化影响：`sourceHash` 只在开发模式现算 / 打包时写入 `Engine/VERSION.txt`；改了 `SOURCE_FILES` 后旧的 `VERSION.txt`（含 `dist/win-unpacked` 里的）与新源码不再相等，`verify_release` 的 asar 比对会提示，交付前照常重新 `npm run dist` + `make_release`。
 
@@ -120,7 +120,7 @@ dist/川渝输气管网数字孪生监控台/
 ## 验收点
 
 1. `node tools/check_static.mjs` PASS。
-2. `node --test` 全绿（2026-12-24 实测 **130 项 / 130 通过 / 0 失败**，含 `device-link`、`manifest`（固定 28 文件 + 覆盖面口径 + `SOURCE_FILES` 漂移守卫）、`diag-export`、`ipc-export-diag`、`verify-negative`（交付校验与 harness 负向用例）、`data-snapshot`（数据快照入口 6 项）、`check-static-order`、`shell`、`tile-scheduler`、`link`、`comm-config` 等）。**注意**：本机 Node v22.23.4 下 `node --test test/`（目录参数）会报 `Cannot find module ...\test`，故 `test:unit` 使用 `node --test`（自动发现 `test/**/*.test.mjs`）。
+2. `node --test` 全绿（2026-12-24 实测 **137 项 / 137 通过 / 0 失败**，含 `device-link`、`manifest`（固定 30 文件 + 覆盖面口径 + `SOURCE_FILES` 漂移守卫）、`diag-export`、`ipc-export-diag`、`verify-negative`（交付校验与 harness 负向用例）、`data-snapshot`（数据快照入口 6 项）、`camera-motion`（投影/平移/锚点缩放 7 项）、`check-static-order`、`shell`、`tile-scheduler`、`link`、`comm-config` 等）。**注意**：本机 Node v22.23.4 下 `node --test test/`（目录参数）会报 `Cannot find module ...\test`，故 `test:unit` 使用 `node --test`（自动发现 `test/**/*.test.mjs`）。
 3. `node tools/gen_content_manifest.mjs` 写出 `Content/manifest.json`：站场 6、齐全 3（PJ-03、ZX-04、WZ-05）、缺包 3（CK-01, NB-02, WP-06）；存在 `<code>.glb` 时 `schemaVersion=2` 并保留 `assets` 段（GLB 哈希/预算）。
 4. `node tools/make_release.mjs`（无 `--allow-demo`）：源 Content 缺站 → exit 1，交付目录 mtime / 文件清单不变（已实测）。
 5. `node tools/verify_release.mjs --dir <交付目录>`：正常交付 PASS（缺站仅告警）；`--strict` 下缺站 / asar 陈旧 → exit 1。
