@@ -44,15 +44,21 @@ async function main() {
     const raw = await ev(`(async function(){try{var el=document.getElementById('modelFrame');if(!el||!el.executeJavaScript)return '{}';return await el.executeJavaScript(${JSON.stringify(code)});}catch(e){return '{}';}})()`);
     try { return JSON.parse(raw); } catch (e) { return {}; }
   };
-  const stats = () => wvEval("JSON.stringify({cache:PF.cacheStats?PF.cacheStats():null,phase:PF.getMachineState?PF.getMachineState().phase:''})");
+  const stats = () => wvEval("JSON.stringify({cache:PF.cacheStats?PF.cacheStats():null,m:PF.getMachineState?PF.getMachineState():null})");
+  // 先等后台预构建/预热收敛：否则切站采样期间后台仍在为其它站点上传几何/贴图，被误判为泄漏增长
+  for (let i = 0; i < 120; i++) {
+    const p = await wvEval("JSON.stringify({done:!!window.__pfPreloadDone,state:window.__pfPreloadState||null})");
+    if (p.done) break;
+    await sleep(250);
+  }
   const samples = [];
   for (let c = 0; c < CYCLES; c++) {
     for (const st of STATIONS) {
       await ev(`window.__dtApp.gotoStation(${JSON.stringify(st)})`);
-      // 等本站 ready（最多 12s）
+      // 等本站 ready（最多 12s）：必须同时匹配目标站 id，避免切站尚未开始就读到上一站的 ready 与缓存快照
       for (let i = 0; i < 80; i++) {
         const s = await stats();
-        if (s.phase === 'ready') break;
+        if (s.m && s.m.stationId === st && s.m.phase === 'ready') break;
         await sleep(150);
       }
       await sleep(260);
