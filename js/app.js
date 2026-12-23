@@ -2347,33 +2347,8 @@
 
   // 详情页打开期间画面停更，先缓存站点周边 z15 瓦片，关闭详情时立刻是高清影像
   function warmStationTiles(s) {
-    var jobs = [];
-    // z15 特写（15×11）+ z12 过渡层（11×9），与俯冲期间的请求限制范围一致
-    [[15, 7, 5], [12, 5, 4]].forEach(function (cfg) {
-      var z = cfg[0], rx = cfg[1], ry = cfg[2];
-      var c = project(s.lon, s.lat, z), n = 1 << z;
-      var cx = Math.floor(c.x / TILE), cy = Math.floor(c.y / TILE);
-      for (var dx = -rx; dx <= rx; dx++) {
-        for (var dy = -ry; dy <= ry; dy++) {
-          var x = cx + dx, y = cy + dy;
-          if (x < 0 || x >= n || y < 0 || y >= n) continue;
-          jobs.push({ hill: false, z: z, x: x, y: y });
-        }
-      }
-    });
-    // 高程阴影：z11（过渡层）与 z13（站点层）各预热站点周边，俯冲时无需临时请求
-    [[11, 4, 3], [13, 2, 2]].forEach(function (cfg) {
-      var z = cfg[0], rx = cfg[1], ry = cfg[2];
-      var c = project(s.lon, s.lat, z), n = 1 << z;
-      var cx = Math.floor(c.x / TILE), cy = Math.floor(c.y / TILE);
-      for (var dx = -rx; dx <= rx; dx++) {
-        for (var dy = -ry; dy <= ry; dy++) {
-          var x = cx + dx, y = cy + dy;
-          if (x < 0 || x >= n || y < 0 || y >= n) continue;
-          jobs.push({ hill: true, z: z, x: x, y: y });
-        }
-      }
-    });
+    if (!TileSched || !TileSched.stationWarmJobs) return;
+    var jobs = TileSched.stationWarmJobs({ lon: s.lon, lat: s.lat, tile: TILE, project: project });
     // 分片发送（每批 8 个，让出一帧）：避免进站瞬间一次性创建 200+ 并发请求
     var i = 0;
     function step() {

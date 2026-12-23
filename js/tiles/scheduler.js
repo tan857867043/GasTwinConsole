@@ -270,6 +270,35 @@
     return { enqueue: enqueue, cancelKey: cancelKey, abortAll: abortAll, reset: reset, stats: stats };
   }
 
+  /* ---------------- 进站预热瓦片清单 ----------------
+     站点特写周边预热：地面 z15/z12 + 高程阴影 z11/z13；按世界像素投影切瓦片，
+     自动丢弃越界 y。返回 [{ hill, z, x, y }]，调用方按分片发送请求。 */
+  function stationWarmJobs(o) {
+    o = o || {};
+    var tile = o.tile == null ? 256 : o.tile;
+    var project = o.project;
+    var configs = o.configs || [
+      { hill: false, z: 15, rx: 7, ry: 5 },
+      { hill: false, z: 12, rx: 5, ry: 4 },
+      { hill: true, z: 11, rx: 4, ry: 3 },
+      { hill: true, z: 13, rx: 2, ry: 2 }
+    ];
+    var jobs = [];
+    configs.forEach(function (cfg) {
+      var z = cfg.z, rx = cfg.rx, ry = cfg.ry;
+      var c = project(o.lon, o.lat, z), n = Math.pow(2, z);
+      var cx = Math.floor(c.x / tile), cy = Math.floor(c.y / tile);
+      for (var dx = -rx; dx <= rx; dx++) {
+        for (var dy = -ry; dy <= ry; dy++) {
+          var x = cx + dx, y = cy + dy;
+          if (x < 0 || x >= n || y < 0 || y >= n) continue;
+          jobs.push({ hill: !!cfg.hill, z: z, x: x, y: y });
+        }
+      }
+    });
+    return jobs;
+  }
+
   return {
     VERSION: 1,
     selectZoom: selectZoom,
@@ -278,6 +307,7 @@
     prefetchCandidates: prefetchCandidates,
     planEvict: planEvict,
     createCache: createCache,
-    createRequestQueue: createRequestQueue
+    createRequestQueue: createRequestQueue,
+    stationWarmJobs: stationWarmJobs
   };
 });

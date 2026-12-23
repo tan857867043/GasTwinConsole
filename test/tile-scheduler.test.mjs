@@ -248,3 +248,28 @@ test('createRequestQueue：abortAll 取消排队任务并清空队列；cancelKe
   assert.equal(ran, true);
   assert.equal(q.stats().queued, 0);
 });
+
+test('stationWarmJobs：默认配置生成地面 165+99、高程 63+25 共 352 个预热瓦片', () => {
+  const jobs = TS.stationWarmJobs({
+    lon: 108.12, lat: 30.86,
+    project: () => ({ x: 256 * 50.5, y: 256 * 50.5 })
+  });
+  assert.equal(jobs.length, 352);
+  assert.equal(jobs.filter(j => j.z === 15 && !j.hill).length, 165);
+  assert.equal(jobs.filter(j => j.z === 12 && !j.hill).length, 99);
+  assert.equal(jobs.filter(j => j.z === 11 && j.hill).length, 63);
+  assert.equal(jobs.filter(j => j.z === 13 && j.hill).length, 25);
+  assert.deepEqual(jobs[0], { hill: false, z: 15, x: 43, y: 45 });
+});
+
+test('stationWarmJobs：越界瓦片被丢弃，支持自定义配置与 tile 尺寸', () => {
+  const jobs = TS.stationWarmJobs({
+    lon: 0, lat: 0,
+    tile: 128,
+    project: () => ({ x: 64, y: 64 }),
+    configs: [{ hill: true, z: 1, rx: 2, ry: 2 }]
+  });
+  const keys = jobs.map(j => `${j.x}/${j.y}`);
+  assert.deepEqual(keys.sort(), ['0/0', '0/1', '1/0', '1/1']);
+  assert.ok(jobs.every(j => j.hill === true && j.z === 1));
+});

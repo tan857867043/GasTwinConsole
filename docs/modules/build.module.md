@@ -120,7 +120,7 @@ dist/川渝输气管网数字孪生监控台/
 ## 验收点
 
 1. `node tools/check_static.mjs` PASS。
-2. `node --test` 全绿（2026-12-24 实测 **147 项 / 147 通过 / 0 失败**，含 `device-link`、`manifest`（固定 32 文件 + 覆盖面口径 + `SOURCE_FILES` 漂移守卫）、`diag-export`、`ipc-export-diag`、`verify-negative`（交付校验与 harness 负向用例）、`data-snapshot`（数据快照入口 6 项）、`camera-motion`（投影/平移/锚点缩放 7 项）、`map-engine`（总览取景 5 项）、`viewer-diag`（诊断环/只读门面 5 项）、`check-static-order`、`shell`、`tile-scheduler`、`link`、`comm-config` 等）。**注意**：本机 Node v22.23.4 下 `node --test test/`（目录参数）会报 `Cannot find module ...\test`，故 `test:unit` 使用 `node --test`（自动发现 `test/**/*.test.mjs`）。
+2. `node --test` 全绿（2026-12-24 实测 **149 项 / 149 通过 / 0 失败**，含 `device-link`、`manifest`（固定 32 文件 + 覆盖面口径 + `SOURCE_FILES` 漂移守卫）、`diag-export`、`ipc-export-diag`、`verify-negative`（交付校验与 harness 负向用例）、`data-snapshot`（数据快照入口 6 项）、`camera-motion`（投影/平移/锚点缩放 7 项）、`map-engine`（总览取景 5 项）、`viewer-diag`（诊断环/只读门面 5 项）、`tile-scheduler`（含进站预热清单 16 项）、`check-static-order`、`shell`、`tile-scheduler`、`link`、`comm-config` 等）。**注意**：本机 Node v22.23.4 下 `node --test test/`（目录参数）会报 `Cannot find module ...\test`，故 `test:unit` 使用 `node --test`（自动发现 `test/**/*.test.mjs`）。
 3. `node tools/gen_content_manifest.mjs` 写出 `Content/manifest.json`：站场 6、齐全 3（PJ-03、ZX-04、WZ-05）、缺包 3（CK-01, NB-02, WP-06）；存在 `<code>.glb` 时 `schemaVersion=2` 并保留 `assets` 段（GLB 哈希/预算）。
 4. `node tools/make_release.mjs`（无 `--allow-demo`）：源 Content 缺站 → exit 1，交付目录 mtime / 文件清单不变（已实测）。
 5. `node tools/verify_release.mjs --dir <交付目录>`：正常交付 PASS（缺站仅告警）；`--strict` 下缺站 / asar 陈旧 → exit 1。
