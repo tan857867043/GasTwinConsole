@@ -1,0 +1,130 @@
+/* Content 资源清单生成器（B-01 / A-01 机制部分）：
+   - 用 node:vm 读取 station-data.js（浏览器全局写法），取得全部站场与其资源代号（code，如 CK-01）
+   - 扫描 Content 目录下的 <CODE>.pkg / <CODE>.res，生成 manifest.json：
+     {
+       schemaVersion: 1,
+       generatedAt: ISO 时间,
+       stations: [{ code, complete, pkg: { name, size, sha256 } | null, res: { name, size, sha256 } | null }],
+       missing: [缺包站代号...]
+     }
+   - complete 判定：pkg 与 res 同时存在；缺失的包字段为 null
+   - 用法：node tools/gen_content_manifest.mjs [--dir <Content 目录>]（默认扫描项目根 Content/）
+   - 同时导出 buildManifest / writeManifest / computeSourceHash / loadStations 供发布与校验脚本复用
+   ========================================================================== */
+import fs from 'node:fs';
+import path from 'node:path';
+import vm from 'node:vm';
+import crypto from 'node:crypto';
+import { fileURLToPath } from 'node:url';
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+
+// 源码哈希的固定文件顺序（VERSION.txt.sourceHash 与 app:info 开发模式共用此口径）
+export const SOURCE_FILES = [
+  'index.html', 'js/app.js', 'js/comm.js', 'viewer/pf-app.js', 'desktop/main.js', 'desktop/device-link.js'
+];
+
+export function computeSourceHash(root = ROOT) {
+  const h = crypto.createHash('sha256');
+  for (const rel of SOURCE_FILES) {
+    let buf;
+    try { buf = fs.readFileSync(path.join(root, rel)); } catch (e) { buf = Buffer.alloc(0); }
+    h.update(rel + '\0');
+    h.update(buf);
+    h.update('\0');
+  }
+  return h.digest('hex');
+}
+
+export function loadStations() {
+  const file = path.join(ROOT, 'station-data.js');
+  const src = fs.readFileSync(file, 'utf8');
+  const sandbox = { window: {} };
+  vm.runInNewContext(src, sandbox, { filename: 'station-data.js', timeout: 2000 });
+  const data = sandbox.window && sandbox.window.GAS_DATA;
+  if (!data || !Array.isArray(data.stations)) throw new Error('station-data.js 未提供 GAS_DATA.stations');
+  // Array.from 在主 realm 生成新数组（vm 里 map 出来的数组原型不同，deepStrictEqual 会判不等）
+  return Array.from(data.stations, s => ({
+    id: String((s && s.id) || ''),
+    name: String((s && s.name) || ''),
+    code: String((s && s.code) || '').trim()
+  }));
+}
+
+const SAFE_NAME = /^[A-Za-z0-9._-]+$/;
+
+function scanFile(dir, fileName) {
+  if (!SAFE_NAME.test(fileName)) return null;
+  const file = path.join(dir, fileName);
+  try {
+    const st = fs.statSync(file);
+    if (!st.isFile()) return null;
+    const sha256 = crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
+    return { name: fileName, size: st.size, sha256 };
+  } catch (e) { return null; }
+}
+
+export function buildManifest(contentDir, stationsOverride) {
+  const dir = path.resolve(contentDir);
+  const stations = Array.isArray(stationsOverride) ? stationsOverride : loadStations();
+  const entries = [];
+  const missing = [];
+  for (const st of stations) {
+    const code = String((st && st.code) || '').trim();
+    if (!code || !SAFE_NAME.test(code)) {
+      // 数据源缺少资源代号：记为不完整，不参与文件扫描
+      const label = code || String((st && st.id) || 'unknown');
+      entries.push({ code: label, complete: false, pkg: null, res: null });
+      missing.push(label);
+      continue;
+    }
+    const pkg = scanFile(dir, code + '.pkg');
+    const res = scanFile(dir, code + '.res');
+    const complete = !!(pkg && res);
+    entries.push({ code, complete, pkg, res });
+    if (!complete) missing.push(code);
+  }
+  return { schemaVersion: 1, generatedAt: new Date().toISOString(), stations: entries, missing };
+}
+
+export function writeManifest(contentDir, manifest) {
+  const dir = path.resolve(contentDir);
+  const m = manifest || buildManifest(dir);
+  fs.mkdirSync(dir, { recursive: true });
+  const file = path.join(dir, 'manifest.json');
+  fs.writeFileSync(file, JSON.stringify(m, null, 2) + '\n', 'utf8');
+  return { file, manifest: m };
+}
+
+function isMainModule() {
+  try {
+    const a = path.resolve(process.argv[1] || '');
+    const b = path.resolve(fileURLToPath(import.meta.url));
+    return process.platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b;
+  } catch (e) { return false; }
+}
+
+if (isMainModule()) {
+  try {
+    let dir = path.join(ROOT, 'Content');
+    for (let i = 2; i < process.argv.length; i++) {
+      const a = process.argv[i];
+      if (a === '--dir') dir = path.resolve(process.argv[++i] || '');
+      else if (a.startsWith('--dir=')) dir = path.resolve(a.slice(6));
+    }
+    if (!fs.existsSync(dir) || !fs.statSync(dir).isDirectory()) {
+      console.error('[manifest] 目录不存在：' + dir);
+      process.exit(1);
+    }
+    const m = buildManifest(dir);
+    const { file } = writeManifest(dir, m);
+    const ok = m.stations.filter(s => s.complete).map(s => s.code);
+    console.log('[manifest] 写入 ' + file);
+    console.log('[manifest] 站场 ' + m.stations.length + ' · 齐全 ' + ok.length + ' [' + ok.join(', ') + ']' +
+      ' · 缺包 ' + m.missing.length + ' [' + m.missing.join(', ') + ']');
+    process.exit(0);
+  } catch (e) {
+    console.error('[manifest] 生成失败：' + (e && e.message ? e.message : String(e)));
+    process.exit(1);
+  }
+}

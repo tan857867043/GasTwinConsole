@@ -2353,6 +2353,62 @@
   });
 
   /* ======================= 交付版交互 ======================= */
+  var aboutModal = $('#aboutModal');
+  function setAboutText(id, text) { var el = $('#' + id); if (el) el.textContent = text == null || text === '' ? '—' : String(text); }
+  // 关于面板的桌面端运行时信息（dt.app.info()，扁平结构，见项目总纲第四节 IPC 契约）
+  var aboutInfoSeq = 0;
+  function fmtAboutRuntime(info) {
+    var parts = [];
+    if (info.electron) parts.push('Electron ' + info.electron);
+    if (info.chrome) parts.push('Chromium ' + info.chrome);
+    if (info.node) parts.push('Node ' + info.node);
+    return parts.length ? parts.join(' · ') : '—';
+  }
+  function fmtAboutContent(c) {
+    if (!c || typeof c !== 'object') return '—';
+    var stations = Array.isArray(c.stations) ? c.stations : [];
+    var missing = Array.isArray(c.missing) ? c.missing : [];
+    if (c.manifestOk === false) return '资源清单缺失或损坏（缺包站点回落演示场景）';
+    if (missing.length) return '缺少 ' + missing.join('/') + '（缺包站点回落演示场景）';
+    if (stations.length) return stations.length + ' 站齐全';
+    return '—';
+  }
+  function loadAboutInfo() {
+    var dtApp = window.dt && window.dt.app;
+    var seq = ++aboutInfoSeq;
+    if (!dtApp || typeof dtApp.info !== 'function') {
+      // 浏览器预览 / 无 info 桥：明确标注环境，其余显示占位
+      setAboutText('abVersion', '—');
+      setAboutText('abBuild', '—');
+      setAboutText('abRuntime', (window.dt && window.dt.isDesktop) ? '—' : '浏览器预览');
+      setAboutText('abDataDir', '—');
+      setAboutText('abLogDir', '—');
+      setAboutText('abContent', '—');
+      return;
+    }
+    var call;
+    try { call = dtApp.info(); } catch (e) { call = Promise.reject(e); }
+    Promise.resolve(call).then(function (info) {
+      if (seq !== aboutInfoSeq) return;
+      info = info && typeof info === 'object' ? info : {};
+      setAboutText('abVersion', info.version ? 'v' + info.version : '—');
+      setAboutText('abBuild', info.buildTime || '—');
+      setAboutText('abRuntime', fmtAboutRuntime(info));
+      setAboutText('abDataDir', info.dataDir || '—');
+      setAboutText('abLogDir', info.logDir || '—');
+      setAboutText('abContent', fmtAboutContent(info.content));
+      var buildEl = $('#abBuild');
+      if (buildEl) {
+        var extra = [];
+        if (info.commit) extra.push('commit ' + info.commit);
+        if (info.sourceHash) extra.push('sha256 ' + String(info.sourceHash).slice(0, 12));
+        buildEl.title = extra.join(' · ');
+      }
+    }, function () {
+      if (seq !== aboutInfoSeq) return;
+      ['abVersion', 'abBuild', 'abRuntime', 'abDataDir', 'abLogDir', 'abContent'].forEach(function (id) { setAboutText(id, '读取失败'); });
+    });
+  }
   function fillAbout() {
     var meta = GAS_DATA.meta || {};
     $('#abStations').textContent = STATIONS.length + ' 座';
@@ -2366,10 +2422,10 @@
       dl.hidden = meta.dataMode !== 'DEMO';
       dl.title = meta.dataMode === 'DEMO' ? (meta.source || '当前为演示数据，非实时生产数据') : '';
     }
+    if (aboutModal.classList.contains('open')) loadAboutInfo();
   }
-  var aboutModal = $('#aboutModal');
-  function openAbout() { fillAbout(); aboutModal.classList.add('open'); }
-  function closeAbout() { aboutModal.classList.remove('open'); }
+  function openAbout() { aboutModal.classList.add('open'); fillAbout(); }
+  function closeAbout() { aboutModal.classList.remove('open'); aboutInfoSeq += 1; }
   $('#aboutBtn').addEventListener('click', openAbout);
   $('#aboutClose').addEventListener('click', closeAbout);
   aboutModal.addEventListener('click', function (e) {
@@ -2450,6 +2506,74 @@
           if (b) b.title = max ? '还原' : '最大化';
         });
       }
+    }
+  })();
+
+  /* ======================= 可观测性：渲染进程错误上报 + 崩溃恢复提示 ======================= */
+  // 只在桌面桥存在时启用（浏览器预览直接跳过，零副作用）。
+  // 上报要节流（同内容 2s 去重、每会话上限 20 条）并整段 try/catch：采集链路自身绝不影响业务。
+  (function initObservability() {
+    var dtApp = window.dt && window.dt.app;
+    if (!dtApp) return;
+    var DEDUPE_MS = 2000, MAX_REPORTS = 20, MAX_MSG = 500, MAX_STACK = 2000;
+    var count = 0, lastKey = '', lastAt = 0;
+    function clip(s, max) {
+      s = s == null ? '' : String(s);
+      return s.length > max ? s.slice(0, max) : s;
+    }
+    function report(p) {
+      try {
+        if (typeof dtApp.reportError !== 'function' || count >= MAX_REPORTS) return;
+        var message = clip(p.message || '未知错误', MAX_MSG);
+        var source = clip(p.source || '', 200);
+        var line = p.line || 0, col = p.col || 0;
+        var key = message + '|' + source + '|' + line + '|' + col;
+        var now = Date.now();
+        if (key === lastKey && now - lastAt < DEDUPE_MS) return;
+        lastKey = key; lastAt = now; count += 1;
+        var ret = dtApp.reportError({
+          level: 'error',
+          message: message,
+          stack: clip(p.stack || '', MAX_STACK),
+          source: source, line: line, col: col, ts: now
+        });
+        if (ret && typeof ret.catch === 'function') ret.catch(function () {});
+      } catch (e) { /* 上报失败不得影响业务 */ }
+    }
+    window.addEventListener('error', function (ev) {
+      try {
+        // 资源加载失败（img/script 等）目标不是 window 且无 message，不按脚本异常上报
+        if (ev && ev.target && ev.target !== window && !ev.message) return;
+        report({
+          message: ev && ev.message ? ev.message : '脚本错误',
+          stack: ev && ev.error && ev.error.stack ? ev.error.stack : '',
+          source: ev && ev.filename ? ev.filename : '',
+          line: ev && ev.lineno ? ev.lineno : 0,
+          col: ev && ev.colno ? ev.colno : 0
+        });
+      } catch (e) {}
+    });
+    window.addEventListener('unhandledrejection', function (ev) {
+      try {
+        var r = ev ? ev.reason : null;
+        report({
+          message: r && r.message ? r.message : ('未处理的 Promise 拒绝：' + (r == null ? 'unknown' : String(r))),
+          stack: r && r.stack ? r.stack : '',
+          source: 'unhandledrejection'
+        });
+      } catch (e) {}
+    });
+    // 主进程在渲染进程异常退出并自动 reload 后回调：{ attempts, ts }
+    if (typeof dtApp.onRecovered === 'function') {
+      try {
+        dtApp.onRecovered(function (info) {
+          try {
+            var n = info && typeof info === 'object' ? Number(info.attempts) : Number(info);
+            var msg = n > 0 ? '检测到界面异常退出，已自动恢复（第 ' + n + ' 次）' : '检测到界面异常退出，已自动恢复';
+            if (window.DTLink && typeof window.DTLink.toast === 'function') window.DTLink.toast(msg, 'warn');
+          } catch (e) {}
+        });
+      } catch (e) {}
     }
   })();
 

@@ -1,0 +1,57 @@
+{
+  "schemaVersion": 1,
+  "generatedAt": "2026-12-23T04:40:33.054Z",
+  "stations": [
+    {
+      "code": "CK-01",
+      "complete": false,
+      "pkg": null,
+      "res": null
+    },
+    {
+      "code": "NB-02",
+      "complete": false,
+      "pkg": null,
+      "res": null
+    },
+    {
+      "code": "PJ-03",
+      "complete": false,
+      "pkg": null,
+      "res": null
+    },
+    {
+      "code": "ZX-04",
+      "complete": false,
+      "pkg": null,
+      "res": null
+    },
+    {
+      "code": "WZ-05",
+      "complete": true,
+      "pkg": {
+        "name": "WZ-05.pkg",
+        "size": 195634,
+        "sha256": "110c40986d5c556f47aa59fd913759281329cb078b0e3e01a50e4039c8f1b223"
+      },
+      "res": {
+        "name": "WZ-05.res",
+        "size": 70263537,
+        "sha256": "e047e0a44f82f7cae8f60c6541296f88d31a0d4d1ae8db996af942af89b615ef"
+      }
+    },
+    {
+      "code": "WP-06",
+      "complete": false,
+      "pkg": null,
+      "res": null
+    }
+  ],
+  "missing": [
+    "CK-01",
+    "NB-02",
+    "PJ-03",
+    "ZX-04",
+    "WP-06"
+  ]
+}

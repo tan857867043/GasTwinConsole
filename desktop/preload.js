@@ -1,4 +1,4 @@
-/* 预加载脚本：只向页面暴露最小能力集（窗口控制 + 设备链路），不暴露 Node / ipcRenderer 原对象 */
+/* 预加载脚本：只向页面暴露最小能力集（窗口控制 + 设备链路 + 应用信息），不暴露 Node / ipcRenderer 原对象 */
 'use strict';
 const { contextBridge, ipcRenderer } = require('electron');
 
@@ -34,6 +34,14 @@ contextBridge.exposeInMainWorld('dt', {
     }
   },
   app: {
-    version: () => ipcRenderer.invoke('app:version')
+    version: () => ipcRenderer.invoke('app:version'),
+    info: () => ipcRenderer.invoke('app:info'),
+    reportError: (payload) => ipcRenderer.send('app:report-error', payload),
+    onRecovered: (cb) => {
+      if (typeof cb !== 'function') return () => {};
+      const fn = (_e, payload) => { try { cb(payload); } catch (err) {} };
+      ipcRenderer.on('app:recovered', fn);
+      return () => ipcRenderer.removeListener('app:recovered', fn);
+    }
   }
 });

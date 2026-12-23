@@ -5,17 +5,133 @@
      · 创建无边框主窗口并加载展示端 index.html（同一套页面，浏览器/桌面共用）
      · 窗口控制（最小化 / 最大化 / 关闭）IPC
      · 持有设备通讯链路（DeviceLink：模拟网关 / TCP 直连），通过 IPC 暴露给页面
-     · 支持 --smoke-test：启动后自检并截图退出，用于自动化验证打包产物
+     · 生产日志（userData/logs/main-YYYY-MM-DD.log，按天 + 5MB 轮转）与崩溃恢复
+     · 安全基线：webview 白名单、导航白名单、权限默认拒绝、IPC 参数与调用方校验
+     · 支持 --smoke-test / --detail-test：启动后自检并截图退出，用于自动化验证
    ========================================================================== */
 'use strict';
-const { app, BrowserWindow, ipcMain, Menu, shell, protocol } = require('electron');
+const { app, BrowserWindow, ipcMain, Menu, shell, protocol, session } = require('electron');
 const path = require('path');
 const fs = require('fs');
+const crypto = require('crypto');
+const { execFileSync } = require('child_process');
+const { pathToFileURL, fileURLToPath } = require('url');
 const { DeviceLink } = require('./device-link');
 
 const APP_ROOT = path.join(__dirname, '..');
 
-/* 数据目录（站点资源包 Content/<站编号>.pkg/.res）：
+/* ---------------- 生产日志（不依赖 GASTWIN_DEBUG）
+   userData/logs/main-YYYY-MM-DD.log，行格式：ISO [pid] [level] msg
+   单文件超过 5MB 轮转为 .1（只保留一份）；任何写日志失败都不得抛出。 ---------------- */
+const LOG_MAX_BYTES = 5 * 1024 * 1024;
+const LOG_DIR_CACHE = { dir: '' };
+
+function logDir() {
+  if (LOG_DIR_CACHE.dir) return LOG_DIR_CACHE.dir;
+  try {
+    const dir = path.join(app.getPath('userData'), 'logs');
+    fs.mkdirSync(dir, { recursive: true });
+    LOG_DIR_CACHE.dir = dir;
+    return dir;
+  } catch (e) { return ''; }
+}
+
+function logFilePath() {
+  const dir = logDir();
+  if (!dir) return '';
+  const d = new Date();
+  const p2 = n => String(n).padStart(2, '0');
+  return path.join(dir, 'main-' + d.getFullYear() + '-' + p2(d.getMonth() + 1) + '-' + p2(d.getDate()) + '.log');
+}
+
+function writeLogFile(level, msg) {
+  try {
+    const file = logFilePath();
+    if (!file) return;
+    const line = new Date().toISOString() + ' [' + process.pid + '] [' + level + '] ' +
+      String(msg == null ? '' : msg).replace(/\r?\n/g, ' | ') + '\n';
+    try {
+      const st = fs.statSync(file);
+      if (st.size + Buffer.byteLength(line, 'utf8') > LOG_MAX_BYTES) {
+        const bak = file + '.1';
+        try { if (fs.existsSync(bak)) fs.unlinkSync(bak); } catch (e) {}
+        fs.renameSync(file, bak);
+      }
+    } catch (e) { /* 文件尚不存在，直接追加 */ }
+    fs.appendFileSync(file, line, { encoding: 'utf8' });
+  } catch (e) { /* 日志失败不影响主流程 */ }
+}
+
+function log(level, msg) {
+  writeLogFile(level, msg);
+  const text = '[main][' + level + '] ' + msg;
+  try {
+    if (level === 'error') console.error(text);
+    else if (level === 'warn') console.warn(text);
+    else console.log(text);
+  } catch (e) { /* console 失败忽略 */ }
+}
+
+/* ---------------- 安全基线辅助：只信任本项目 file:// 目录下的页面 ---------------- */
+function samePath(a, b) {
+  const ra = path.resolve(String(a || ''));
+  const rb = path.resolve(String(b || ''));
+  return process.platform === 'win32' ? ra.toLowerCase() === rb.toLowerCase() : ra === rb;
+}
+
+const APP_ROOT_PREFIX = path.resolve(APP_ROOT) + path.sep;
+
+function isProjectFileUrl(url) {
+  try {
+    const raw = String(url || '');
+    if (!/^file:/i.test(raw)) return false;
+    const u = new URL(raw);
+    if (u.protocol !== 'file:') return false;
+    const p = path.resolve(fileURLToPath(u));
+    return process.platform === 'win32'
+      ? p.toLowerCase().startsWith(APP_ROOT_PREFIX.toLowerCase())
+      : p.startsWith(APP_ROOT_PREFIX);
+  } catch (e) { return false; }
+}
+
+const VIEWER_PAGE = path.join(APP_ROOT, '管道程序化建模工具.html');
+const VIEWER_PRELOAD = path.join(__dirname, 'viewer-preload.js');
+
+// webview src 只允许本项目查看器页（相对地址按 index.html 所在目录解析；允许 query/hash）
+function isAllowedViewerSrc(src) {
+  try {
+    const raw = String(src == null ? '' : src).trim();
+    if (!raw) return false;
+    const base = pathToFileURL(path.join(APP_ROOT, 'index.html')).href;
+    const u = new URL(raw, base);
+    if (u.protocol !== 'file:') return false;
+    return samePath(fileURLToPath(u), VIEWER_PAGE);
+  } catch (e) { return false; }
+}
+
+// webview preload 只允许 desktop/viewer-preload.js（绝对/相对/file URL 三种写法都归一化）
+function isAllowedViewerPreload(preload) {
+  try {
+    const raw = String(preload == null ? '' : preload).trim();
+    if (!raw) return false;
+    let p = raw;
+    if (/^file:/i.test(p)) p = fileURLToPath(new URL(p));
+    else if (!path.isAbsolute(p)) p = path.resolve(APP_ROOT, p);
+    return samePath(p, VIEWER_PRELOAD);
+  } catch (e) { return false; }
+}
+
+// IPC 调用方校验：senderFrame 属于本项目目录（senderFrame 失效时回退 sender.getURL）
+function isTrustedSender(event) {
+  try {
+    let url = '';
+    if (event && event.senderFrame && event.senderFrame.url) url = event.senderFrame.url;
+    else if (event && event.sender && typeof event.sender.getURL === 'function') url = event.sender.getURL();
+    return isProjectFileUrl(url);
+  } catch (e) { return false; }
+}
+
+/* ---------------- 数据目录（站点资源包 Content/<站编号>.pkg/.res） ----------------
    程序与数据分离——exe 不带模型，运行时按优先级找外置 Content 目录：
    1. 开发模式：项目根 Content/
    2. 便携版：exe 所在目录 Content/（PORTABLE_EXECUTABLE_DIR 由启动器注入）
@@ -56,6 +172,9 @@ function registerDataProtocol() {
         status: 200,
         headers: {
           'Content-Type': 'application/octet-stream',
+          // 查看器 webview 从 file:// 跨源 fetch gt-res:// 需要 CORS 放行。当前保留 '*'：
+          // 收紧为「仅 Origin === 'null' 时回 'null'」需经 --detail-test 实测 webview fetch，
+          // 未实测前不改动，见 docs/modules/desktop.module.md「已接受风险」。
           'Access-Control-Allow-Origin': '*',
           'Cache-Control': 'no-store'
         }
@@ -85,22 +204,11 @@ if (SMOKE || DETAIL_TEST) {
 let win = null;
 const link = new DeviceLink();
 
-// 启动诊断日志（GASTWIN_DEBUG=1 时写入 %APPDATA%/GasTwinConsole/boot.log）
-const DBG = process.env.GASTWIN_DEBUG === '1';
-function dbg(msg) {
-  if (!DBG) return;
-  try {
-    const dir = path.join(process.env.APPDATA || require('os').tmpdir(), 'GasTwinConsole');
-    fs.mkdirSync(dir, { recursive: true });
-    fs.appendFileSync(path.join(dir, 'boot.log'), new Date().toISOString() + ' [' + process.pid + '] ' + msg + '\n');
-  } catch (e) {}
-}
-
 // 单实例：客户电脑上重复双击时聚焦已有窗口
 const gotLock = app.requestSingleInstanceLock();
-dbg('gotLock=' + gotLock + ' argv=' + JSON.stringify(process.argv));
+log('info', 'gotLock=' + gotLock + ' argv=' + JSON.stringify(process.argv));
 if (!gotLock) {
-  dbg('quit: no lock');
+  log('info', 'quit: no lock');
   app.quit();
 } else {
   app.on('second-instance', () => {
@@ -119,10 +227,179 @@ function sendDeviceEvent(evt) {
 }
 
 link.on('state', st => {
+  log('info', '[link] status=' + st.status + ' mode=' + st.mode + ' target=' + st.target + ' detail=' + st.detail);
   sendDeviceEvent({ type: 'state', status: st.status, mode: st.mode, target: st.target, detail: st.detail });
+});
+link.on('unsolicited', info => {
+  const payload = info && typeof info === 'object' ? info : { protocol: 'line', text: String(info || ''), hex: '' };
+  sendDeviceEvent({ type: 'unsolicited', protocol: payload.protocol, text: payload.text, hex: payload.hex });
+});
+
+/* ---------------- 崩溃恢复：10 分钟窗口内 ≤3 次自动 reload，超过则加载崩溃提示页 ---------------- */
+const CRASH_WINDOW_MS = 10 * 60 * 1000;
+const CRASH_MAX_RELOADS = 3;
+let crashTimes = [];
+let recoveredPending = null;   // 下一次 did-finish-load 后向页面 send app:recovered {attempts, ts}
+let crashFallback = false;     // 已落入 desktop/crash.html，不再自动重启
+let crashReloadTimer = null;
+let quitting = false;
+
+function resetCrashState() {
+  crashTimes = [];
+  recoveredPending = null;
+  crashFallback = false;
+  if (crashReloadTimer) { clearTimeout(crashReloadTimer); crashReloadTimer = null; }
+}
+
+function handleRendererCrash() {
+  if (quitting || !win || win.isDestroyed()) return;
+  const now = Date.now();
+  crashTimes = crashTimes.filter(t => now - t <= CRASH_WINDOW_MS);
+  crashTimes.push(now);
+  const attempts = crashTimes.length;
+  if (attempts <= CRASH_MAX_RELOADS) {
+    recoveredPending = { attempts, ts: now };
+    if (crashReloadTimer) clearTimeout(crashReloadTimer);
+    crashReloadTimer = setTimeout(() => {
+      crashReloadTimer = null;
+      if (!win || win.isDestroyed() || crashFallback) return;
+      log('warn', '渲染进程异常退出，500ms 后自动重新加载（第 ' + attempts + ' 次）');
+      try { win.reload(); } catch (e) { log('error', 'automatic reload failed: ' + e.message); }
+    }, 500);
+    return;
+  }
+  crashFallback = true;
+  recoveredPending = null;
+  if (crashReloadTimer) { clearTimeout(crashReloadTimer); crashReloadTimer = null; }
+  log('error', '渲染进程 10 分钟内异常退出 ' + attempts + ' 次（阈值 ' + CRASH_MAX_RELOADS + '），停止自动重启并加载崩溃提示页');
+  try {
+    const p = win.loadFile(path.join(__dirname, 'crash.html'));
+    if (p && typeof p.catch === 'function') p.catch(() => {});
+  } catch (e) { log('error', 'load crash.html failed: ' + e.message); }
+}
+
+/* ---------------- 构建信息（打包读 VERSION.txt，开发模式现算） ---------------- */
+const SOURCE_FILES = ['index.html', 'js/app.js', 'js/comm.js', 'viewer/pf-app.js', 'desktop/main.js', 'desktop/device-link.js'];
+let buildInfoCache = null;
+
+function computeSourceHash(root) {
+  const h = crypto.createHash('sha256');
+  for (const rel of SOURCE_FILES) {
+    let buf;
+    try { buf = fs.readFileSync(path.join(root, rel)); } catch (e) { buf = Buffer.alloc(0); }
+    h.update(rel + '\0');
+    h.update(buf);
+    h.update('\0');
+  }
+  return h.digest('hex');
+}
+
+function readVersionFile() {
+  try {
+    const file = path.join(path.dirname(process.execPath), 'VERSION.txt');
+    const txt = fs.readFileSync(file, 'utf8');
+    const out = {};
+    for (const line of txt.split(/\r?\n/)) {
+      const i = line.indexOf('=');
+      if (i > 0) out[line.slice(0, i).trim()] = line.slice(i + 1).trim();
+    }
+    return out;
+  } catch (e) { return null; }
+}
+
+function collectBuildInfo() {
+  const pkgPath = path.join(APP_ROOT, 'package.json');
+  let pkgVersion = '';
+  let pkgMtime = '';
+  try { pkgVersion = JSON.parse(fs.readFileSync(pkgPath, 'utf8')).version || ''; } catch (e) {}
+  try { pkgMtime = new Date(fs.statSync(pkgPath).mtimeMs).toISOString(); } catch (e) {}
+  const vf = app.isPackaged ? readVersionFile() : null;
+  const version = (vf && vf.version) || app.getVersion() || pkgVersion || '0.0.0';
+  const buildTime = (vf && vf.buildTime) || (app.isPackaged ? 'unknown' : (pkgMtime || 'dev'));
+  let commit = (vf && vf.commit) || '';
+  if (!commit) {
+    if (app.isPackaged) commit = 'unknown';
+    else {
+      try {
+        commit = execFileSync('git', ['rev-parse', '--short', 'HEAD'], {
+          cwd: APP_ROOT, timeout: 2000, encoding: 'utf8', windowsHide: true, stdio: ['ignore', 'pipe', 'ignore']
+        }).trim() || 'dev';
+      } catch (e) { commit = 'dev'; }
+    }
+  }
+  let sourceHash = (vf && vf.sourceHash) || '';
+  if (!sourceHash) sourceHash = app.isPackaged ? 'unknown' : computeSourceHash(APP_ROOT);
+  return { version, buildTime, commit, sourceHash };
+}
+
+function getBuildInfo() {
+  if (!buildInfoCache) buildInfoCache = collectBuildInfo();
+  return Object.assign({}, buildInfoCache);
+}
+
+/* ---------------- Content 资源清单状态（供关于面板显示） ---------------- */
+function readContentInfo() {
+  const info = { dir: DATA_DIR || '', manifestOk: false, schemaVersion: null, stations: [], missing: [] };
+  try {
+    const raw = fs.readFileSync(path.join(DATA_DIR, 'manifest.json'), 'utf8');
+    const m = JSON.parse(raw);
+    if (m && typeof m === 'object' && m.schemaVersion === 1 && Array.isArray(m.stations)) {
+      info.manifestOk = true;
+      info.schemaVersion = 1;
+      info.stations = m.stations.map(s => ({ code: String((s && s.code) || ''), complete: !!(s && s.complete) }));
+      info.missing = info.stations.filter(s => !s.complete).map(s => s.code);
+    } else if (m && m.schemaVersion != null) {
+      info.schemaVersion = m.schemaVersion;
+    }
+  } catch (e) {}
+  return info;
+}
+
+/* ---------------- 渲染进程错误上报：最近 50 条内存摘要 + 写日志 ---------------- */
+const MAX_REPORT_FIELD = 2048;
+const MAX_REPORT_TOTAL = 8192;
+const MAX_RECENT_ERRORS = 50;
+const recentErrors = [];
+
+function clipField(v, max) {
+  if (v == null) return '';
+  return String(v).replace(/[\r\n\t]+/g, ' ').trim().slice(0, max);
+}
+
+function normalizeReport(payload) {
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return null;
+  const level = payload.level === 'warn' || payload.level === 'info' ? payload.level : 'error';
+  const msg = clipField(payload.message != null ? payload.message : payload.msg, MAX_REPORT_FIELD);
+  const stack = clipField(payload.stack, MAX_REPORT_FIELD);
+  let source = clipField(payload.source, MAX_REPORT_FIELD);
+  if (payload.line != null || payload.col != null) {
+    const loc = ':' + clipField(payload.line, 12) + ':' + clipField(payload.col, 12);
+    source = (source + loc).slice(0, MAX_REPORT_FIELD);
+  }
+  const entry = { ts: Date.now(), level, msg: msg || '(空错误信息)', source, stack };
+  if (JSON.stringify(entry).length > MAX_REPORT_TOTAL) {
+    entry.stack = entry.stack.slice(0, 1024);
+    entry.msg = entry.msg.slice(0, 1024);
+    entry.source = entry.source.slice(0, 512);
+  }
+  return entry;
+}
+
+ipcMain.on('app:report-error', (event, payload) => {
+  try {
+    if (!isTrustedSender(event)) return;
+    const entry = normalizeReport(payload);
+    if (!entry) return;
+    recentErrors.push(entry);
+    while (recentErrors.length > MAX_RECENT_ERRORS) recentErrors.shift();
+    const lvl = entry.level === 'error' ? 'error' : entry.level;
+    log(lvl, '[renderer] level=' + entry.level + ' msg=' + entry.msg + (entry.source ? ' source=' + entry.source : ''));
+    if (entry.stack) log(lvl, '[renderer] stack=' + entry.stack);
+  } catch (e) { /* 上报失败不影响主进程 */ }
 });
 
 function createWindow() {
+  resetCrashState();
   win = new BrowserWindow({
     width: 1480,
     height: 920,
@@ -144,29 +421,75 @@ function createWindow() {
     }
   });
 
+  const wc = win.webContents;
+
   win.once('ready-to-show', () => {
-    dbg('ready-to-show');
+    log('info', 'ready-to-show');
     win.show();
   });
 
   win.on('maximize', () => { if (win) win.webContents.send('win:maximized', true); });
   win.on('unmaximize', () => { if (win) win.webContents.send('win:maximized', false); });
-  win.on('closed', () => { dbg('window closed'); win = null; });
-  win.webContents.on('did-fail-load', (_e, code, desc) => dbg('did-fail-load ' + code + ' ' + desc));
-  win.webContents.on('render-process-gone', (_e, details) => dbg('render-gone ' + JSON.stringify(details)));
-  win.on('unresponsive', () => dbg('unresponsive'));
+  win.on('closed', () => {
+    log('info', 'window closed');
+    if (crashReloadTimer) { clearTimeout(crashReloadTimer); crashReloadTimer = null; }
+    win = null;
+  });
+  win.on('unresponsive', () => log('warn', 'unresponsive'));
 
-  // 外部链接一律交给系统浏览器，禁止页面内导航到其他地址
-  win.webContents.setWindowOpenHandler(({ url }) => {
+  // 加载失败：记录后忽略 -3（取消），主框架失败重试一次加载
+  let failRetried = false;
+  wc.on('did-fail-load', (_e, code, desc, url, isMainFrame) => {
+    if (code === -3) return;
+    log('warn', 'did-fail-load code=' + code + ' desc=' + desc + ' url=' + url + ' main=' + isMainFrame);
+    if (isMainFrame === false || failRetried) return;
+    failRetried = true;
+    setTimeout(() => {
+      if (!win || win.isDestroyed() || crashFallback) return;
+      log('warn', 'did-fail-load 重试一次加载：' + (url || 'index.html'));
+      try {
+        const p = (url && /^file:/i.test(url))
+          ? win.loadURL(url)
+          : win.loadFile(path.join(APP_ROOT, 'index.html'));
+        if (p && typeof p.catch === 'function') p.catch(() => {});
+      } catch (e) { log('error', 'retry load failed: ' + e.message); }
+    }, 500);
+  });
+
+  wc.on('did-finish-load', () => {
+    failRetried = false;
+    let url = '';
+    try { url = wc.getURL() || ''; } catch (e) {}
+    if (crashFallback && /index\.html(\?|#|$)/i.test(url)) {
+      // 用户从崩溃提示页手动点「重试」成功回来：重置自动恢复预算
+      crashFallback = false;
+      crashTimes = [];
+      log('info', 'manual retry from crash page: crash budget reset');
+    }
+    if (recoveredPending) {
+      const payload = recoveredPending;
+      recoveredPending = null;
+      try { wc.send('app:recovered', payload); } catch (e) {}
+      log('info', 'renderer recovered, attempts=' + payload.attempts);
+    }
+  });
+
+  wc.on('render-process-gone', (_e, details) => {
+    const reason = details && details.reason ? details.reason : 'unknown';
+    const exitCode = details && details.exitCode != null ? details.exitCode : '';
+    log('error', 'render-process-gone reason=' + reason + ' exitCode=' + exitCode);
+    if (reason === 'clean-exit') return;
+    handleRendererCrash();
+  });
+
+  // 外部链接一律交给系统浏览器；页面内导航白名单在 web-contents-created 统一处理
+  wc.setWindowOpenHandler(({ url }) => {
     if (/^https?:/i.test(url)) shell.openExternal(url);
     return { action: 'deny' };
   });
-  win.webContents.on('will-navigate', (e, url) => {
-    if (!url.startsWith('file://')) e.preventDefault();
-  });
 
   win.loadFile(path.join(APP_ROOT, 'index.html'));
-  if (!app.isPackaged && process.argv.includes('--devtools')) win.webContents.openDevTools({ mode: 'detach' });
+  if (!app.isPackaged && process.argv.includes('--devtools')) wc.openDevTools({ mode: 'detach' });
 }
 
 /* ---------------- 窗口控制 ---------------- */
@@ -179,16 +502,119 @@ ipcMain.handle('win:maximize', () => {
 ipcMain.handle('win:close', () => { if (win) win.close(); });
 ipcMain.handle('win:isMaximized', () => !!(win && win.isMaximized()));
 
-/* ---------------- 设备链路 ---------------- */
-ipcMain.handle('device:connect', (_e, cfg) => link.connect(cfg));
+/* ---------------- 设备链路（IPC 参数校验 + 调用方校验） ---------------- */
+function clampNum(v, min, max, dflt) {
+  const n = Number(v);
+  if (!Number.isFinite(n)) return dflt;
+  return Math.min(max, Math.max(min, n));
+}
+const CTRL_CHARS = /[\u0000-\u001f\u007f]/;
+
+function validateConnectCfg(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return { error: '非法参数' };
+  const mode = raw.mode === 'sim' ? 'sim' : raw.mode === 'tcp' ? 'tcp' : '';
+  if (!mode) return { error: '非法参数：mode 仅支持 sim / tcp' };
+  const protocol = raw.protocol == null ? 'line' : raw.protocol;
+  if (protocol !== 'line' && protocol !== 'raw') return { error: '非法参数：protocol 仅支持 line / raw' };
+  const cfg = {
+    mode,
+    protocol,
+    timeoutMs: clampNum(raw.timeoutMs, 200, 60000, 2000),
+    connectTimeoutMs: clampNum(raw.connectTimeoutMs, 200, 60000, 5000),
+    autoReconnect: raw.autoReconnect !== false,
+    reconnectDelayMs: clampNum(raw.reconnectDelayMs, 50, 60000, 1000),
+    maxReconnectDelayMs: clampNum(raw.maxReconnectDelayMs, 50, 60000, 10000),
+    host: '',
+    port: 0
+  };
+  if (mode === 'tcp') {
+    const host = typeof raw.host === 'string' ? raw.host.trim() : '';
+    if (!host || host.length > 255 || CTRL_CHARS.test(host)) return { error: '非法参数：设备地址无效' };
+    const port = Number(raw.port);
+    if (!Number.isInteger(port) || port < 1 || port > 65535) return { error: '非法参数：端口需为 1–65535 的整数' };
+    cfg.host = host;
+    cfg.port = port;
+  }
+  return { cfg };
+}
+
+ipcMain.handle('device:connect', (event, raw) => {
+  if (!isTrustedSender(event)) return { ok: false, error: '非法调用' };
+  const v = validateConnectCfg(raw);
+  if (v.error) return { ok: false, error: v.error };
+  return link.connect(v.cfg);
+});
 ipcMain.handle('device:disconnect', () => { link.disconnect(); return { ok: true }; });
-ipcMain.handle('device:send', (_e, payload) => link.send(payload));
+ipcMain.handle('device:send', (event, payload) => {
+  if (!isTrustedSender(event)) return { ok: false, error: '非法调用' };
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return { ok: false, error: '非法参数' };
+  const protocol = payload.protocol == null ? 'line' : payload.protocol;
+  if (protocol !== 'line' && protocol !== 'raw') return { ok: false, error: '非法参数：protocol 仅支持 line / raw' };
+  if (payload.data != null && typeof payload.data !== 'string' && typeof payload.data !== 'number') {
+    return { ok: false, error: '非法参数：data 需为字符串' };
+  }
+  const data = payload.data == null ? '' : String(payload.data);
+  if (Buffer.byteLength(data, 'utf8') > 64 * 1024) return { ok: false, error: '非法参数：报文超过 64 KB 上限' };
+  const timeoutMs = clampNum(payload.timeoutMs, 200, 60000, 2000);
+  return link.send({ data, protocol, timeoutMs });
+});
 ipcMain.handle('device:getState', () => link.getState());
 ipcMain.handle('app:version', () => app.getVersion());
 ipcMain.handle('app:dataDir', () => DATA_DIR);
 
-/* ---------------- 打包版屏蔽调试入口（F12 / Ctrl+Shift+I / 刷新 / 查看源码） ---------------- */
+/* ---------------- 应用信息（关于面板） ---------------- */
+ipcMain.handle('app:info', (event) => {
+  if (!isTrustedSender(event)) return null;
+  const b = getBuildInfo();
+  return {
+    version: b.version,
+    buildTime: b.buildTime,
+    commit: b.commit,
+    sourceHash: b.sourceHash,
+    electron: process.versions.electron || '',
+    chrome: process.versions.chrome || '',
+    node: process.versions.node || '',
+    dataDir: DATA_DIR,
+    logDir: logDir(),
+    content: readContentInfo(),
+    recentErrors: recentErrors.map(e => ({ ts: e.ts, level: e.level, msg: e.msg, source: e.source }))
+  };
+});
+
+/* ---------------- 安全基线（所有 webContents，含 webview guest） ---------------- */
 app.on('web-contents-created', (_e, contents) => {
+  // webview 白名单：只允许承载本项目查看器页，preload 只能是 desktop/viewer-preload.js
+  contents.on('will-attach-webview', (event, webPreferences, params) => {
+    try {
+      const p = params || {};
+      const src = p.src != null ? p.src : (p.attributes && p.attributes.src) || '';
+      const preload = webPreferences && webPreferences.preload;
+      if (!isAllowedViewerSrc(src) || !isAllowedViewerPreload(preload)) {
+        log('warn', '[security] 拦截 webview：src=' + String(src).slice(0, 200) + ' preload=' + String(preload || '').slice(0, 200));
+        event.preventDefault();
+        return;
+      }
+      // 强制安全基线，不信任 <webview> 标签属性
+      webPreferences.nodeIntegration = false;
+      webPreferences.nodeIntegrationInSubFrames = false;
+      webPreferences.contextIsolation = true;
+      webPreferences.webSecurity = true;
+      webPreferences.allowRunningInsecureContent = false;
+      webPreferences.experimentalFeatures = false;
+    } catch (err) {
+      try { event.preventDefault(); } catch (e2) {}
+    }
+  });
+
+  // 导航白名单：只允许本项目目录下的 file:// 页面（loadURL/loadFile/reload 等程序化导航不触发本事件）
+  contents.on('will-navigate', (event, url) => {
+    if (!isProjectFileUrl(url)) {
+      log('warn', '[security] 拦截导航：' + String(url).slice(0, 200));
+      event.preventDefault();
+    }
+  });
+
+  // 打包版屏蔽调试入口（F12 / Ctrl+Shift+I / 刷新 / 查看源码）
   if (!app.isPackaged) return;
   contents.on('before-input-event', (ev, input) => {
     if (input.type !== 'keyDown') return;
@@ -204,14 +630,45 @@ app.on('web-contents-created', (_e, contents) => {
   });
 });
 
+/* ---------------- 权限：默认拒绝，只放行本项目页面的 fullscreen（F 键全屏） ---------------- */
+function setupPermissions() {
+  try {
+    const ses = session.defaultSession;
+    ses.setPermissionRequestHandler((webContents, permission, callback, details) => {
+      let ok = false;
+      try {
+        const url = (details && details.requestingUrl) ||
+          (webContents && typeof webContents.getURL === 'function' ? webContents.getURL() : '');
+        ok = permission === 'fullscreen' && isProjectFileUrl(url);
+      } catch (e) { ok = false; }
+      if (!ok) {
+        const from = details && details.requestingUrl ? details.requestingUrl : '';
+        log('warn', '[security] 权限请求已拒绝：' + permission + ' from ' + String(from).slice(0, 200));
+      }
+      try { callback(ok); } catch (e) {}
+    });
+    ses.setPermissionCheckHandler((webContents, permission, requestingOrigin) => {
+      if (permission !== 'fullscreen') return false;
+      try {
+        if (webContents && typeof webContents.getURL === 'function' && isProjectFileUrl(webContents.getURL())) return true;
+        return isProjectFileUrl(requestingOrigin);
+      } catch (e) { return false; }
+    });
+  } catch (e) { log('error', 'setupPermissions failed: ' + e.message); }
+}
+
 /* ---------------- 启动 ---------------- */
 app.whenReady().then(() => {
-  dbg('whenReady packaged=' + app.isPackaged + ' userData=' + app.getPath('userData'));
   app.setAppUserModelId('com.gastwin.console');
   DATA_DIR = resolveDataDir();
   registerDataProtocol();
-  console.log('[data] ' + DATA_DIR);
-  dbg('dataDir=' + DATA_DIR);
+  setupPermissions();
+  const b = getBuildInfo();
+  log('info', 'app ready version=' + b.version + ' packaged=' + app.isPackaged +
+    ' electron=' + process.versions.electron + ' chrome=' + process.versions.chrome +
+    ' node=' + process.versions.node);
+  log('info', 'dataDir=' + DATA_DIR);
+  log('info', 'logDir=' + logDir());
   Menu.setApplicationMenu(null);
   createWindow();
   if (SMOKE) runSmokeTest();
@@ -223,11 +680,15 @@ app.whenReady().then(() => {
 });
 
 app.on('window-all-closed', () => {
-  dbg('window-all-closed');
+  log('info', 'window-all-closed');
   link.disconnect(true);
   if (process.platform !== 'darwin') app.quit();
 });
-app.on('before-quit', () => dbg('before-quit'));
+app.on('before-quit', () => {
+  quitting = true;
+  log('info', 'before-quit');
+  link.disconnect(true);
+});
 
 /* ---------------- 冒烟自检：验证预加载桥、链路与页面关键元素 ---------------- */
 const sleep = ms => new Promise(r => setTimeout(r, ms));

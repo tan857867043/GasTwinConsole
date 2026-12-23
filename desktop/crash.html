@@ -1,0 +1,69 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>川渝输气管网 · 数字孪生监控台 — 页面异常退出</title>
+<style>
+  /* 崩溃兜底页（主进程 render-process-gone 超过自动恢复阈值时加载）；纯静态，无脚本 */
+  :root { color-scheme: dark; }
+  html, body { height: 100%; margin: 0; }
+  body {
+    display: grid;
+    place-items: center;
+    background: #080c11;
+    color: #e6edf3;
+    font-family: "Microsoft YaHei", "PingFang SC", "Segoe UI", sans-serif;
+    line-height: 1.6;
+  }
+  .crash {
+    max-width: 540px;
+    padding: 32px 36px;
+    border: 1px solid #1f2a36;
+    border-radius: 10px;
+    background: #0d141c;
+  }
+  h1 {
+    margin: 0 0 12px;
+    font-size: 20px;
+    font-weight: 600;
+    color: #f0f6fc;
+  }
+  p {
+    margin: 0 0 10px;
+    font-size: 14px;
+    color: #9fb0c0;
+  }
+  .hint {
+    font-size: 12px;
+    color: #7d8fa1;
+  }
+  .actions {
+    margin-top: 22px;
+  }
+  .retry {
+    display: inline-block;
+    padding: 9px 22px;
+    border-radius: 6px;
+    background: #2f81f7;
+    color: #ffffff;
+    font-size: 14px;
+    text-decoration: none;
+  }
+  .retry:hover { background: #4690ff; }
+  .retry:focus-visible { outline: 2px solid #9ecbff; outline-offset: 2px; }
+</style>
+</head>
+<body>
+  <main class="crash" role="alert">
+    <h1>页面异常退出</h1>
+    <p>监控台页面在短时间内多次异常退出，已停止自动重启以避免循环。</p>
+    <p>可点击下方按钮重试；若问题持续，请查看日志目录
+      <code>%APPDATA%\GasTwinConsole\logs\</code> 并联系维护人员。</p>
+    <div class="actions">
+      <a class="retry" href="../index.html">重试</a>
+    </div>
+    <p class="hint">点击重试将重新载入监控台首页并重置自动恢复计数。</p>
+  </main>
+</body>
+</html>

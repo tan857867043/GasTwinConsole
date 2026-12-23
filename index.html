@@ -1,6 +1,8 @@
 <!DOCTYPE html>
 <html lang="zh-CN">
 <head>
+<!-- CSP：内联启动脚本按内容 sha256 白名单（改内联脚本必须重算 hash）；样式允许内联（启动界面关键 CSS + 大量 style 属性）；gt-res: 供查看器资源协议 -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-IdkYdbsyX0NUk+LcxXDixtMhnSvHNeq7L/SRmVbDtMs='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: gt-res:; media-src 'self' blob:; font-src 'self' data:; connect-src 'self' gt-res: ws: wss: http: https:; worker-src 'self' blob:; frame-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>川渝输气管网 · 数字孪生监控台</title>
@@ -496,6 +498,12 @@ html, body { margin: 0; background: #040e1f; }
         <div><span>站场数量</span><b id="abStations">—</b></div>
         <div><span>管线区段</span><b id="abLinks">—</b></div>
         <div><span>通讯链路</span><b id="abLink">—</b></div>
+        <div><span>应用版本</span><b id="abVersion">—</b></div>
+        <div><span>构建时间</span><b id="abBuild">—</b></div>
+        <div><span>运行环境</span><b id="abRuntime">—</b></div>
+        <div class="kv-wide"><span>数据目录</span><b id="abDataDir" class="kv-path">—</b></div>
+        <div class="kv-wide"><span>日志目录</span><b id="abLogDir" class="kv-path">—</b></div>
+        <div class="kv-wide"><span>资源包状态</span><b id="abContent" class="kv-path">—</b></div>
       </div>
       <div class="modal-sec"><h4>操作方式</h4>
         <ul>
