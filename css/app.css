@@ -814,7 +814,7 @@ body.layout-confirm #detailView .dock-sub { visibility: hidden; }
 /* 低高度屏幕（1366×768 / 1280×720）：压缩标题栏与面板顶部留白，避免面板底部被裁切 */
 @media (max-height: 820px) {
   :root { --head-h: 72px; }
-  .dock, .splitter, .dt-left, .dt-right { top: calc(var(--head-h) + 10px); bottom: 8px; }
+  #side, #inspector, .splitter, .dt-left, .dt-right { top: calc(var(--head-h) + 10px); bottom: 8px; }
   .stage-head { top: calc(var(--head-h) + 10px); }
   .stage-coord { top: calc(var(--head-h) + 14px); }
   .skel-hud { top: calc(var(--head-h) + 10px); }
