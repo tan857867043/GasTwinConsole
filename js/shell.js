@@ -34,11 +34,35 @@
   };
 
   /* ---------------- 主菜单浮层 ---------------- */
-  function closeMenus() {
-    var bar = $('#menubar');
+  function visibleMenuItems() {
+    return $$('#menubar .menu-item').filter(function (el) { return el.offsetParent !== null && !el.disabled; });
+  }
+  function openMenu(focusFirst) {
+    var bar = $('#menubar'), btn = $('#menuBtn');
+    if (!bar) return;
+    bar.classList.add('open');
+    if (btn) { btn.classList.add('on'); btn.setAttribute('aria-expanded', 'true'); }
+    if (focusFirst) {
+      var items = visibleMenuItems();
+      if (items.length) items[0].focus();
+    }
+  }
+  function closeMenus(restoreFocus) {
+    var bar = $('#menubar'), btn = $('#menuBtn');
     if (bar) bar.classList.remove('open');
-    var btn = $('#menuBtn');
-    if (btn) btn.classList.remove('on');
+    if (btn) {
+      btn.classList.remove('on');
+      btn.setAttribute('aria-expanded', 'false');
+      if (restoreFocus) btn.focus();
+    }
+  }
+  function toggleMenu(focusFirst) {
+    var bar = $('#menubar');
+    if (!bar) return;
+    var open = !bar.classList.contains('open');
+    closeMenus(false);
+    if (open) openMenu(focusFirst);
+    else { var btn = $('#menuBtn'); if (btn) btn.focus(); }
   }
   /* ---------------- 命令表（唯一分发入口） ----------------
      菜单点击（data-cmd）、外壳快捷键与脚本调用统一走 runCmd() → resolveCommand() 查表；
@@ -128,23 +152,46 @@
   function bindMenus() {
     var bar = $('#menubar'), btn = $('#menuBtn');
     if (!bar || !btn) return;
+    btn.setAttribute('aria-expanded', 'false');
+    btn.setAttribute('aria-haspopup', 'true');
     btn.addEventListener('click', function (e) {
       e.stopPropagation();
-      var open = !bar.classList.contains('open');
-      closeMenus();
-      if (open) { bar.classList.add('open'); btn.classList.add('on'); }
+      toggleMenu(true);
     });
     bar.addEventListener('click', function (e) {
       var item = e.target.closest('.menu-item');
       if (!item) return;
       var cmd = item.dataset.cmd;
-      closeMenus();
+      closeMenus(true);
       if (cmd) runCmd(cmd);
     });
-    document.addEventListener('mousedown', function (e) {
-      if (!e.target.closest('#menubar') && !e.target.closest('#menuBtn')) closeMenus();
+    bar.addEventListener('keydown', function (e) {
+      var k = e.key;
+      if (k === 'Escape') { closeMenus(true); e.preventDefault(); e.stopPropagation(); return; }
+      var items = visibleMenuItems();
+      if (!items.length) return;
+      var idx = items.indexOf(document.activeElement);
+      if (k === 'ArrowDown' || k === 'ArrowRight') {
+        items[(idx + 1 + items.length) % items.length].focus(); e.preventDefault();
+      } else if (k === 'ArrowUp' || k === 'ArrowLeft') {
+        items[(idx - 1 + items.length) % items.length].focus(); e.preventDefault();
+      } else if (k === 'Home') {
+        items[0].focus(); e.preventDefault();
+      } else if (k === 'End') {
+        items[items.length - 1].focus(); e.preventDefault();
+      } else if (k === 'Tab') {
+        // 菜单打开时将焦点限制在菜单项内，Tab/Shift+Tab 首尾循环
+        if (idx < 0) { items[0].focus(); e.preventDefault(); return; }
+        if (e.shiftKey && idx === 0) { items[items.length - 1].focus(); e.preventDefault(); }
+        else if (!e.shiftKey && idx === items.length - 1) { items[0].focus(); e.preventDefault(); }
+      }
     });
-    document.addEventListener('keydown', function (e) { if (e.key === 'Escape') closeMenus(); });
+    document.addEventListener('mousedown', function (e) {
+      if (!e.target.closest('#menubar') && !e.target.closest('#menuBtn')) closeMenus(false);
+    });
+    document.addEventListener('keydown', function (e) {
+      if (e.key === 'Escape' && bar.classList.contains('open')) closeMenus(true);
+    });
   }
 
   /* ---------------- 分隔条拖拽 ---------------- */

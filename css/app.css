@@ -114,7 +114,24 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 1px s
 }
 .hd-demo[hidden] { display: none; }
 .hd-right .hd-gear { margin-left: 0; }
-.hd-hidden-controls { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); opacity: 0; pointer-events: none; }
+.hd-hidden-controls { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); opacity: 0; pointer-events: none; visibility: hidden; }
+/* 桌面端窗口控制：initDesktop 将 .win-ctrl 移出隐藏容器后显示在标题栏右侧 */
+.win-ctrl { display: none; }
+body.desktop .win-ctrl { display: flex; align-items: center; gap: 2px; margin-left: 8px; align-self: center; -webkit-app-region: no-drag; }
+.win-btn {
+  width: 32px; height: 28px; display: grid; place-items: center; position: relative;
+  border: 0; background: transparent; color: #b9cde0; cursor: pointer; border-radius: 3px;
+  transition: background .12s, color .12s;
+}
+.win-btn::before, .win-btn::after { content: ""; position: absolute; background: currentColor; }
+.win-btn:hover { background: rgba(80, 170, 230, .18); color: #fff; }
+.win-btn:focus-visible { outline: 1px solid var(--acc-hi); outline-offset: -2px; }
+#winMin::before { width: 10px; height: 1.5px; left: 11px; top: 17px; }
+#winMax::before { width: 10px; height: 8px; left: 11px; top: 10px; border: 1.5px solid currentColor; background: transparent; box-sizing: border-box; }
+#winClose::before, #winClose::after { width: 11px; height: 1.5px; left: 10.5px; top: 13.5px; }
+#winClose::before { transform: rotate(45deg); }
+#winClose::after { transform: rotate(-45deg); }
+#winClose:hover { background: #c42b1c; color: #fff; }
 
 /* 官方标题栏装饰贴图（取自山海鲸原型「大标题.png」，1889×81 透明底）：整条顶栏的梯形牌 + 2 条橙色斜纹 + 两侧科技线条 + 角标一体成型 */
 .hd-official { position: absolute; left: 0; top: 0; width: 100%; height: auto; z-index: 1; pointer-events: none; display: block; }
@@ -141,6 +158,7 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 1px s
   clip-path: polygon(0 0, calc(100% - 14px) 0, 100% 14px, 100% 100%, 14px 100%, 0 calc(100% - 14px));
 }
 #menubar.open { display: block; }
+#menubar .menu-item:focus-visible { outline: 1px solid var(--acc-hi); outline-offset: -1px; background: rgba(53, 194, 245, .14); }
 #menubar::after { content: ""; position: absolute; left: 0; right: 0; top: 0; height: 2px; background: linear-gradient(90deg, var(--acc), rgba(53, 194, 245, .1) 70%, transparent); }
 .menu-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px 14px; }
 .menu-group { min-width: 0; }
@@ -313,7 +331,7 @@ body.layout-confirm #side .wk-legend { visibility: hidden; }
 .wk-xaxis span { flex: 1; text-align: center; font-size: 12px; line-height: 1.2; color: #9ab4cc; white-space: nowrap; }
 
 /* ---------- 地图视口 ---------- */
-#mapView { position: absolute; inset: 0; overflow: hidden; background: #041226; }
+#mapView { position: absolute; inset: 0; overflow: hidden; background: #041226; touch-action: none; }
 #mapCanvas { position: absolute; inset: 0; display: block; cursor: grab; touch-action: none; }
 #mapCanvas.dragging { cursor: grabbing; }
 #mapCanvas.hovering { cursor: pointer; }
@@ -562,7 +580,7 @@ body.layout-confirm #detailView .dock-sub { visibility: hidden; }
 .quality-hint {
   position: absolute; right: 20px; bottom: 18px; z-index: 5; display: flex; align-items: center; gap: 8px;
   padding: 6px 11px; border: 1px solid rgba(79, 190, 255, .28); border-radius: 4px;
-  background: rgba(5, 20, 42, .72); color: #8fd4ff; font-size: 11px; letter-spacing: .06em;
+  background: rgba(5, 20, 42, .72); color: #8fd4ff; font-size: 12px; letter-spacing: .06em;
   pointer-events: none; backdrop-filter: blur(4px); transition: opacity .25s;
 }
 .quality-hint[hidden] { display: none; }

@@ -1448,10 +1448,29 @@
       cancelAnimationFrame(anim); anim = null; animTarget = null;
     }
   }
+  var touchPts = new Map(), pinch = null;
   canvas.addEventListener('pointerdown', function (e) {
     if (detailOpen) return;
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
     cancelIntro();
     lastInteract = performance.now();
+    if (e.pointerType === 'touch' || e.pointerType === 'pen') {
+      touchPts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      try { canvas.setPointerCapture(e.pointerId); } catch (err) {}
+      if (touchPts.size === 2) {
+        var pts = Array.from(touchPts.values());
+        var mc = clientToCanvas((pts[0].x + pts[1].x) / 2, (pts[0].y + pts[1].y) / 2);
+        pinch = {
+          dist: Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y),
+          zoom: view.zoom,
+          geo: screenToGeo(mc.x, mc.y)
+        };
+        cancelMotion();
+        drag.on = false;
+        canvas.classList.remove('dragging');
+        return;
+      }
+    }
     drag.on = true; drag.x = e.clientX; drag.y = e.clientY; drag.moved = 0;
     drag.vx = 0; drag.vy = 0; drag.t = 0;
     cancelMotion();
@@ -1460,6 +1479,25 @@
   });
   canvas.addEventListener('pointermove', function (e) {
     if (detailOpen) return;
+    if (touchPts.has(e.pointerId)) touchPts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (pinch && touchPts.size >= 2) {
+      var p2 = Array.from(touchPts.values());
+      var dist = Math.hypot(p2[1].x - p2[0].x, p2[1].y - p2[0].y);
+      if (pinch.dist > 0 && dist > 0) {
+        var mid = clientToCanvas((p2[0].x + p2[1].x) / 2, (p2[0].y + p2[1].y) / 2);
+        var nz = clamp(pinch.zoom + Math.log2(dist / pinch.dist), ZMIN, ZMAX);
+        view.zoom = nz;
+        var pg = project(pinch.geo.lon, pinch.geo.lat, nz);
+        view.lon = x2lon(pg.x - (mid.x - W / 2), nz);
+        view.lat = y2lat(pg.y - (mid.y - H / 2), nz);
+        clampView();
+        lastInteract = performance.now();
+        baseDirty = true;
+        hoverPending = false;
+      }
+      e.preventDefault();
+      return;
+    }
     var pc = clientToCanvas(e.clientX, e.clientY);
     var mx = pc.x, my = pc.y;
     var geo = screenToGeo(mx, my);
@@ -1495,6 +1533,11 @@
     }
   });
   function endDrag(e) {
+    if (e.pointerType === 'touch' || e.pointerType === 'pen' || touchPts.has(e.pointerId)) {
+      touchPts.delete(e.pointerId);
+      if (touchPts.size < 2) pinch = null;
+      try { canvas.releasePointerCapture(e.pointerId); } catch (err) { }
+    }
     if (!drag.on) return;
     var wasMoved = drag.moved > 6;
     var vx = drag.vx || 0, vy = drag.vy || 0;
@@ -1516,6 +1559,7 @@
   canvas.addEventListener('pointerleave', function () {
     if (!drag.on) setHover(null);
   });
+  canvas.addEventListener('contextmenu', function (e) { e.preventDefault(); });
 
   // 平滑滚轮缩放：累加目标级别，逐帧逼近，并保持光标下的地理点不动
   canvas.addEventListener('wheel', function (e) {
@@ -2514,6 +2558,7 @@
 
   /* ======================= 交付版交互 ======================= */
   var aboutModal = $('#aboutModal');
+  var aboutReturnFocus = null;
   function setAboutText(id, text) { var el = $('#' + id); if (el) el.textContent = text == null || text === '' ? '—' : String(text); }
   // 关于面板的桌面端运行时信息（dt.app.info()，扁平结构，见项目总纲第四节 IPC 契约）
   var aboutInfoSeq = 0;
@@ -2584,12 +2629,39 @@
     }
     if (aboutModal.classList.contains('open')) loadAboutInfo();
   }
-  function openAbout() { aboutModal.classList.add('open'); fillAbout(); }
-  function closeAbout() { aboutModal.classList.remove('open'); aboutInfoSeq += 1; }
+  function focusableIn(el) {
+    if (!el) return [];
+    return Array.prototype.slice.call(el.querySelectorAll('button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])')).filter(function (x) {
+      return !x.disabled && x.offsetParent !== null;
+    });
+  }
+  function openAbout() {
+    aboutReturnFocus = document.activeElement;
+    aboutModal.classList.add('open');
+    aboutModal.setAttribute('aria-hidden', 'false');
+    fillAbout();
+    var f = focusableIn(aboutModal);
+    if (f.length) f[0].focus();
+  }
+  function closeAbout() {
+    aboutModal.classList.remove('open');
+    aboutModal.setAttribute('aria-hidden', 'true');
+    aboutInfoSeq += 1;
+    if (aboutReturnFocus && aboutReturnFocus.focus) { try { aboutReturnFocus.focus(); } catch (e) {} }
+    aboutReturnFocus = null;
+  }
   $('#aboutBtn').addEventListener('click', openAbout);
   $('#aboutClose').addEventListener('click', closeAbout);
   aboutModal.addEventListener('click', function (e) {
     if (e.target === aboutModal) closeAbout();
+  });
+  aboutModal.addEventListener('keydown', function (e) {
+    if (e.key !== 'Tab') return;
+    var f = focusableIn(aboutModal);
+    if (!f.length) return;
+    var idx = f.indexOf(document.activeElement);
+    if (e.shiftKey && (idx <= 0)) { f[f.length - 1].focus(); e.preventDefault(); }
+    else if (!e.shiftKey && idx === f.length - 1) { f[0].focus(); e.preventDefault(); }
   });
   /* ======================= 侧栏收起 / 展开 ======================= */
   var sideEl = $('#side');
@@ -2621,6 +2693,8 @@
       if (k === 'Escape') { closeAbout(); e.preventDefault(); }
       return;
     }
+    // 模态框 / 抽屉 / 菜单打开时拦截地图快捷键，避免操作穿透到底图
+    if (document.querySelector('.modal.open, .dialog.open, #menubar.open')) return;
     if (isTyping(e)) {
       if (k === 'Escape' && e.target && e.target.id === 'stationSearch') e.target.blur();
       return;
@@ -2655,6 +2729,10 @@
     var dt = window.dt;
     if (!dt || !dt.isDesktop) return;
     document.body.classList.add('desktop');
+    // 桌面端无系统标题栏：把窗口控制从隐藏容器移到标题栏右侧使其可见可聚焦
+    var ctrl = document.querySelector('.win-ctrl');
+    var hdRight = document.querySelector('.hd-right');
+    if (ctrl && hdRight) hdRight.appendChild(ctrl);
     if (dt.win) {
       var bind = function (id, fn) { var el = $(id); if (el && fn) el.addEventListener('click', fn); };
       bind('#winMin', dt.win.minimize);
@@ -2663,7 +2741,10 @@
       if (dt.win.onMaximizeChange) {
         dt.win.onMaximizeChange(function (max) {
           var b = $('#winMax');
-          if (b) b.title = max ? '还原' : '最大化';
+          if (b) {
+            b.title = max ? '还原' : '最大化';
+            b.setAttribute('aria-label', max ? '还原' : '最大化');
+          }
         });
       }
     }

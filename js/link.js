@@ -392,16 +392,29 @@
   }
 
   /* ---------------- 抽屉开关 ---------------- */
+  var drawerReturnFocus = null;
+  function drawerFocusables() {
+    var root = $('#linkDrawer');
+    if (!root) return [];
+    return Array.prototype.slice.call(root.querySelectorAll('button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])')).filter(function (x) {
+      return !x.disabled && x.offsetParent !== null;
+    });
+  }
   function openDrawer() {
     renderState(); renderLogs(); syncConfigUI();
+    drawerReturnFocus = document.activeElement;
     $('#linkDrawer').classList.add('open');
     $('#linkDrawer').setAttribute('aria-hidden', 'false');
     $('#linkMask').classList.add('open');
+    var f = drawerFocusables();
+    if (f.length) f[0].focus();
   }
   function closeDrawer() {
     $('#linkDrawer').classList.remove('open');
     $('#linkDrawer').setAttribute('aria-hidden', 'true');
     $('#linkMask').classList.remove('open');
+    if (drawerReturnFocus && drawerReturnFocus.focus) { try { drawerReturnFocus.focus(); } catch (e) {} }
+    drawerReturnFocus = null;
   }
   function isDrawerOpen() { return $('#linkDrawer').classList.contains('open'); }
 
@@ -436,8 +449,15 @@
 
     // Esc：优先关闭链路抽屉（capture 阶段先于 app.js 注册并阻止其继续处理）
     document.addEventListener('keydown', function (e) {
-      if (e.key !== 'Escape') return;
-      if (isDrawerOpen()) { closeDrawer(); e.stopImmediatePropagation(); e.preventDefault(); }
+      if (!isDrawerOpen()) return;
+      if (e.key === 'Escape') { closeDrawer(); e.stopImmediatePropagation(); e.preventDefault(); return; }
+      if (e.key === 'Tab') {
+        var f = drawerFocusables();
+        if (!f.length) return;
+        var idx = f.indexOf(document.activeElement);
+        if (e.shiftKey && idx <= 0) { f[f.length - 1].focus(); e.preventDefault(); }
+        else if (!e.shiftKey && idx === f.length - 1) { f[0].focus(); e.preventDefault(); }
+      }
     }, true);
 
     // 初始化：DOMContentLoaded 可能晚于通讯层的自动连接，这里主动同步一次界面
