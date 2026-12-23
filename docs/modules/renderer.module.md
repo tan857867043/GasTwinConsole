@@ -50,7 +50,7 @@
 ## 验收点
 
 ```bash
-node tools/check_static.mjs          # 静态门禁（22 JS 语法 + 必需路径 + CSP 内联哈希 + 查看器脚本顺序）
+node tools/check_static.mjs          # 静态门禁（25 JS 语法 + 必需路径 + CSP 内联哈希 + 查看器脚本顺序）
 npm run verify                        # 全量验收（static/unit/ui/shots/smoke/detail/state/perf(strict)/resource/release）
 ```
 

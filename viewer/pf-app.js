@@ -14121,34 +14121,13 @@
   try { window.addEventListener('pagehide', function () { try { pfDispose(); } catch (ePD) {} }); } catch (ePH) {}
   // 全局未捕获错误收集（诊断用环形缓冲）：不再静默丢失，PF.getErrors() 可供验收与诊断包读取
   try {
-    window.__pfErrors = window.__pfErrors || [];
-    window.addEventListener('error', function (ev) {
-      try {
-        var errs = window.__pfErrors;
-        errs.push({ t: Math.round(performance.now()), code: 'ERROR', message: String((ev && ev.message) || (ev && ev.error) || 'error').slice(0, 300), src: String((ev && ev.filename) || '').slice(0, 160), line: (ev && ev.lineno) || 0 });
-        if (errs.length > 50) errs.shift();
-      } catch (eER) {}
-    });
-    window.addEventListener('unhandledrejection', function (ev) {
-      try {
-        var errs = window.__pfErrors;
-        var r = ev && ev.reason;
-        errs.push({ t: Math.round(performance.now()), code: 'PROMISE', message: String((r && r.message) || r || 'rejection').slice(0, 300) });
-        if (errs.length > 50) errs.shift();
-      } catch (eUR) {}
-    });
+    var VD = window.DT_VIEWER && window.DT_VIEWER.ViewerDiag;
+    if (VD) {
+      VD.installErrorCapture(window, 50);
+      PF.getErrors = function () { return VD.listErrors(window.__pfErrors); };
+      window.__pfDiag = VD.createDiag(PF, window);
+    }
   } catch (eGE) {}
-  PF.getErrors = function () { return (window.__pfErrors || []).slice(); };
-  // 诊断钩子收拢：只读聚合错误/画质/缓存/机位/状态机，供宿主诊断包与验收探针统一读取
-  window.__pfDiag = {
-    errors: function () { return (window.__pfErrors || []).slice(); },
-    cacheStats: function () { return (typeof PF.cacheStats === 'function') ? PF.cacheStats() : null; },
-    quality: function () { return (typeof window.__pfQualityInfo === 'function') ? window.__pfQualityInfo() : null; },
-    view: function () { return (typeof PF.getViewState === 'function') ? PF.getViewState() : null; },
-    machine: function () { return (typeof PF.getMachineState === 'function') ? PF.getMachineState() : null; },
-    machineLog: function () { return (typeof PF.getMachineLog === 'function') ? PF.getMachineLog() : []; },
-    station: function () { return window.__pfCurrentStation || null; }
-  };
   boot();
 
   /* ---------------- 统一相机缓动引擎：缩放 / 视角切换 / 旋转惯性共用 ---------------- */
@@ -17202,13 +17181,9 @@
         : "SELFTEST FAIL: 路径生成失败";
     }, 200);
   }
-  if (VIEWER) {
+  if (VIEWER && window.DT_VIEWER && window.DT_VIEWER.ViewerDiag) {
     // 查看器只读门面：仅暴露观察/诊断所需成员，屏蔽编辑器写入与发布接口（编辑器模式保持完整 PF）
-    var pub = {};
-    ['T','ST','cam','camera','renderer','applyCam','cacheStats','setCacheBudget','getViewState','getMachineState','getMachineLog','getErrors','dispose','cancelCamAnim','markUserMoved'].forEach(function (k) {
-      Object.defineProperty(pub, k, { enumerable: true, get: function () { return PF[k]; } });
-    });
-    window.PF = pub;
+    window.PF = window.DT_VIEWER.ViewerDiag.readFacade(PF, ['T','ST','cam','camera','renderer','applyCam','cacheStats','setCacheBudget','getViewState','getMachineState','getMachineLog','getErrors','dispose','cancelCamAnim','markUserMoved']);
   }
   showProps();
 })();
