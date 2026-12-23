@@ -381,7 +381,7 @@
   /* ======================= 底图瓦片 ======================= */
   var tiles = new Map();
   var tileOk = 0, tileFail = 0, remoteFail = 0;
-  // 瓦片请求统一走调度队列：全局并发上限 6，预热与可视区请求共享同一配额，避免进站瞬间突发上百请求（重复请求由 tiles 缓存去重）
+  // 预热/预取瓦片统一走调度队列（并发 6），可视区绘制请求保持即时；避免进站瞬间突发上百后台请求，同时不拖慢当前画面补图
   var tileQueue = (tileSchedOn ? TileSched.createRequestQueue({ concurrency: 6 }) : null);
   var tileReqSeq = 0;
   // 瓦片只有两层：z12（总览 + 俯冲）、z15（站点特写）
@@ -499,7 +499,7 @@
       };
       next();
     }
-    if (tileQueue) tileQueue.enqueue(key + '#' + (++tileReqSeq), startLoad);
+    if (tileQueue && warmReq) tileQueue.enqueue(key + '#' + (++tileReqSeq), startLoad);
     else startLoad(function () {}, function () { return false; });
     tiles.set(key, t);
     if (tiles.size > TILE_CACHE_MAX) evictTiles();
@@ -959,7 +959,7 @@
       // 每次少量请求，避免和当前层绘制抢带宽
       for (var i = 0; i < 4 && pq.length; i++) {
         var a = pq.shift().split('/');
-        getTile(+a[0], +a[1], +a[2]);
+        getTile(+a[0], +a[1], +a[2], true);
       }
       pumpPrefetch();
     }, 100);
