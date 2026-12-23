@@ -89,12 +89,24 @@ async function main() {
       await sleep(300);
     }
     if (!state || state.phase !== 'ready' || state.cur !== id) throw new Error(id + ' 未进入 ready 态：' + JSON.stringify(state));
-    if (state.forced !== true) throw new Error(id + ' __pfForceLegacyRes 丢失（webview 文档可能被重建）：' + JSON.stringify(state));
-    if (state.src === 'published-glb') throw new Error(id + ' 仍从成品 GLB 加载（source=published-glb）：查看器未支持 __pfForceLegacyRes，拒绝成品二次导出');
-    if (state.src !== 'published' && state.src !== 'local') throw new Error(id + ' 非旧 .res/.pkg 路径（source=' + JSON.stringify(state.src) + '），拒绝导出');
-    console.log('[export] 场景就绪', id, state.src, (Date.now() - t0) + 'ms');
-    // 在查看器上下文打包 GLB，结果暂存全局，按 4MB 分块取回；打包前再确认开关未被清掉
-    const gen = await wvEval("(function(){try{if(window.__pfForceLegacyRes!==true)return JSON.stringify({ok:false,err:'__pfForceLegacyRes lost before buildStationGLB'});var r=PF.buildStationGLB({keepJpeg:true});window.__pfExportBuf=r.bytes;return JSON.stringify({ok:true,stats:r.stats,len:r.bytes.length});}catch(e){return JSON.stringify({ok:false,err:String(e&&e.message||e)});}})()");
+    // 就绪瞬间可能正撞上后台预热：预热调 viewerLoadSaved 会短暂改写 window.__viewerSource（预加载结束才 restoreCur 还原），
+    // 所以 source 允许短轮询到稳定（空串是最常见的过渡值）；一旦看到 published-glb 立即停，不再等。
+    let srcState = { src: state.src, forced: state.forced, cur: state.cur };
+    for (let i = 0; i < 12 && (srcState.src === '' || srcState.src === 'published-glb'); i++) {
+      await sleep(250);
+      const s2 = await wvEval("JSON.stringify({src:window.__viewerSource||'',forced:window.__pfForceLegacyRes===true,cur:window.__pfCurrentStation||''})");
+      if (!s2 || s2.err) break;
+      srcState = { src: s2.src || '', forced: s2.forced === true, cur: s2.cur || '' };
+      if (srcState.src === 'published-glb') break;
+    }
+    if (srcState.cur && srcState.cur !== id) throw new Error(id + ' 场景已切到 ' + JSON.stringify(srcState.cur) + '，拒绝导出：' + JSON.stringify(srcState));
+    if (srcState.forced !== true) throw new Error(id + ' __pfForceLegacyRes 丢失（webview 文档可能被重建）：' + JSON.stringify({ state: state, srcState: srcState }));
+    if (srcState.src === 'published-glb') throw new Error(id + ' 仍从成品 GLB 加载（source=published-glb）：查看器未支持 __pfForceLegacyRes，拒绝成品二次导出');
+    if (srcState.src !== 'published' && srcState.src !== 'local') throw new Error(id + ' 非旧 .res/.pkg 路径（source=' + JSON.stringify(srcState.src) + '），拒绝导出');
+    const source = srcState.src;
+    console.log('[export] 场景就绪', id, source, (Date.now() - t0) + 'ms');
+    // 在查看器上下文打包 GLB，结果暂存全局，按 4MB 分块取回；打包前按约定再钉一次开关
+    const gen = await wvEval("(function(){try{window.__pfForceLegacyRes=true;var r=PF.buildStationGLB({keepJpeg:true});window.__pfExportBuf=r.bytes;return JSON.stringify({ok:true,stats:r.stats,len:r.bytes.length});}catch(e){return JSON.stringify({ok:false,err:String(e&&e.message||e)});}})()");
     if (!gen || !gen.ok) throw new Error(id + ' GLB 打包失败：' + JSON.stringify(gen));
     const CHUNK = 1024 * 1024;
     const parts = [];
@@ -112,7 +124,7 @@ async function main() {
     if (buf.readUInt32LE(0) !== 0x46546c67) throw new Error(id + ' GLB 魔数校验失败');
     fs.writeFileSync(file, buf);
     console.log('[export] 写出', file, (buf.length / 1048576).toFixed(2) + 'MB', JSON.stringify(gen.stats));
-    result.push({ id, code, file: path.relative(ROOT, file), bytes: buf.length, stats: gen.stats, source: state.src });
+    result.push({ id, code, file: path.relative(ROOT, file), bytes: buf.length, stats: gen.stats, source: source });
     await ev('window.__dtApp.closeDetail()');
     await sleep(600);
   }
