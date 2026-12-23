@@ -26,6 +26,7 @@
     "verify:state": "node tools/verify_state.mjs",
     "verify:perf": "node tools/verify_perf.mjs",
     "verify:responsive": "node tools/verify_responsive.mjs",
+    "soak": "node tools/soak.mjs",
     "licenses": "node tools/gen_licenses.mjs"
   },
   "devDependencies": {
