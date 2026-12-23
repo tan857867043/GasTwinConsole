@@ -80,6 +80,7 @@
              baseSize: baseCv ? baseCv.width + 'x' + baseCv.height : null };
   };
   var anim = null;
+  var animTarget = null;   // animateTo 的目标镜头（绘制层据此判断是否正在拉远，途中不请求新瓦片）
   var introTimer = 0;   // 开场总览动画定时器：用户提前操作时取消，避免和缩放/拖拽打架
   var bootHold = false; // 启动预加载期间挂起渲染循环，加载界面淡出后再画首帧
   var drag = { on: false, x: 0, y: 0, moved: 0 };
@@ -351,6 +352,8 @@
   var diveTarget = null;   // 俯冲目标站场：期间只允许请求其周边 z15 瓦片，避免沿途中间位置产生大量无效瓦片
   // 瓦片缓存：LRU 淘汰，且不淘汰当前画面正在用的瓦片
   var TILE_CACHE_MAX = 1400;
+  var FAIL_CACHE_MAX = 320;   // 离线缺图（404）的失败条目单独限额，不挤占正常瓦片配额
+  var failCached = 0;
   var visKeys = new Set();
   var TILE_BASE = 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/';
   var LOCAL_TILE_BASE = 'tiles/';
@@ -361,11 +364,21 @@
   var netDead = !netAllowed;
   setTimeout(checkOffline, 0);
   function evictTiles() {
-    while (tiles.size > TILE_CACHE_MAX) {
+    // 1) 失败条目（离线缺图，永不重试）超限时先清，避免它们占满配额把正常瓦片挤出去
+    if (failCached > FAIL_CACHE_MAX) {
+      var itf = tiles.keys();
+      for (var rf = itf.next(); !rf.done && failCached > FAIL_CACHE_MAX; rf = itf.next()) {
+        var ft = tiles.get(rf.value);
+        if (ft && ft.fail) { tiles.delete(rf.value); failCached--; }
+      }
+    }
+    // 2) 正常瓦片（就绪/在途）按 LRU 淘汰画面外的
+    while (tiles.size - failCached > TILE_CACHE_MAX) {
       var victim = null;
       var it = tiles.keys();
-      for (var r = it.next(); !r.done; r = it.next()) {
-        if (!visKeys.has(r.value)) { victim = r.value; break; }
+      for (var r = it.next(); !r.done; r = r.next()) {
+        var t = tiles.get(r.value);
+        if (t && !t.fail && !visKeys.has(r.value)) { victim = r.value; break; }
       }
       if (!victim) return; // 画面上的瓦片已达上限，暂不强删
       // 不再置空在途图片的回调：否则被淘汰的瓦片永远停在 ok=false，
@@ -400,7 +413,10 @@
     try { t.img.decoding = 'async'; } catch (e) {}
     var si = 0, isRemote = false;
     function next() {
-      if (si >= srcs.length) { t.fail = true; t.failT = performance.now(); tileFail++; checkOffline(); return; }
+      if (si >= srcs.length) {
+        if (!t.fail) { t.fail = true; t.failT = performance.now(); tileFail++; failCached++; checkOffline(); }
+        return;
+      }
       var src = srcs[si++];
       isRemote = src.indexOf('http') === 0;
       t.img.src = src;
@@ -716,9 +732,12 @@
   // 避免总览时把 z12 缩到 30px 显示、一屏要画三千块瓦片。
   function tileZoom() {
     if (diveZi) return diveZi;
+    // z15 只在真正的站点特写尺度使用；倾斜补偿仅用于 z10~z12 选层。
+    // 否则从站场拉回总览的途中（倾斜补偿把等效缩放抬高）会在 z15 层一次性请求数百张过渡瓦片，
+    // 把总览层的瓦片挤出缓存，返回后地图出现大片无影像的暗区。
+    if (view.zoom >= 14.2) return 15;
     // 倾斜态画布被 CSS 放大 tiltMaxScale 倍：按等效视觉缩放选层，让瓦片像素≈设备像素（不拉糊）
     var z = view.zoom + (tilted ? Math.log2(tiltMaxScale()) : 0);
-    if (z >= 14.2) return 15;
     return Math.max(9, Math.min(12, Math.round(z)));
   }
   function drawTiles() {
@@ -732,6 +751,9 @@
     var n = Math.pow(2, zi);
     var now = performance.now();
     var vk = new Set();
+    // 镜头拉远途中（如从站场返回总览）不发起新的瓦片请求：只用已缓存瓦片与上级垫底，
+    // 否则每经过一个中间层级都会请求上百张过渡瓦片，几百毫秒就把总览层挤出缓存。
+    var flyingOut = !!(anim && animTarget && animTarget.zoom < view.zoom - 0.4);
     // 俯冲中画面中心一直在移动：只请求目标站点周边已预热的瓦片，其余用已缓存的上级瓦片垫底，
     // 避免沿途每一帧都在为中间位置请求新瓦片（实测曾一次俯冲产生 1000+ 张无效 z12 瓦片）。
     var divePx = null, diveR = null, diveSkipAll = false;
@@ -752,7 +774,7 @@
         var xx = ((x % n) + n) % n;
         var dx = (x * TILE - left) * s, dy = (y * TILE - top) * s;
         var dw = TILE * s + 0.6;
-        var skipReq = diveSkipAll || (divePx && (Math.abs(x - divePx.x) > diveR.x || Math.abs(y - divePx.y) > diveR.y));
+        var skipReq = flyingOut || diveSkipAll || (divePx && (Math.abs(x - divePx.x) > diveR.x || Math.abs(y - divePx.y) > diveR.y));
         var t = skipReq ? null : getTile(zi, xx, y);
         var alpha = 0;
         if (t && t.ok) {
@@ -805,7 +827,8 @@
   var pq = [], pqTimer = 0, pqScanT = 0;
   function buildPrefetch() {
     pq.length = 0;
-    if (document.hidden || diveZi || diveTarget) return; // 俯冲期间无需预取
+    // 俯冲/镜头动画/详情期间不预取：中间层级的预取同样会把总览层挤出缓存
+    if (document.hidden || diveZi || diveTarget || anim || zoomAnim || detailOpen) return;
     // 预热当前实际绘制的层级，避免预热 z12 却在画 z9 的白做功
     var nz = tileZoom();
     if (nz === 15) {
@@ -841,7 +864,7 @@
     if (pqTimer || !pq.length) return;
     pqTimer = setTimeout(function () {
       pqTimer = 0;
-      if (document.hidden || detailOpen) return;
+      if (document.hidden || detailOpen || anim || zoomAnim) return;
       // 每次少量请求，避免和当前层绘制抢带宽
       for (var i = 0; i < 4 && pq.length; i++) {
         var a = pq.shift().split('/');
@@ -1498,6 +1521,7 @@
     var t0 = performance.now();
     var fn = ease || easeInOut;
     if (anim) cancelAnimationFrame(anim);
+    animTarget = { zoom: zoom };
     anim = requestAnimationFrame(function step(now) {
       var t = clamp((now - t0) / dur, 0, 1);
       var e = fn(t);
@@ -1506,7 +1530,7 @@
       view.zoom = lerp(from.zoom, zoom, easeZoom ? easeZoom(t) : e);
       clampView();
       if (t < 1) anim = requestAnimationFrame(step);
-      else { anim = null; lastFrameDraw = 0; if (done) done(); }
+      else { anim = null; animTarget = null; lastFrameDraw = 0; if (done) done(); }
     });
   }
 
@@ -1562,6 +1586,7 @@
     var z0 = view.zoom, z1 = 16.4;
     var t0 = performance.now();
     diveTarget = s;
+    animTarget = null;
     if (anim) cancelAnimationFrame(anim);
     anim = requestAnimationFrame(function step(now) {
       var t = clamp((now - t0) / dur, 0, 1);
