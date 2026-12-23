@@ -371,7 +371,7 @@ const SOURCE_FILES = [
   'viewer/parts/geo-basic.js', 'viewer/parts/geo-path.js',
   'viewer/parts/geo-vessel.js', 'viewer/parts/geo-ladder.js',
   'viewer/state/station-machine.js',
-  'viewer/state/viewer-diag.js',
+  'viewer/state/viewer-diag.js', 'viewer/state/viewer-bridge.js',
   'viewer/vendor/meshopt_decoder.js', 'viewer/vendor/GLTFLoader.js',
   'viewer/pf-app.js',
   'viewer/sky.js', 'viewer/ui-v1.js', 'viewer/ui-v2.js', 'viewer/ui-v3.js',

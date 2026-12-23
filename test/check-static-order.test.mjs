@@ -28,6 +28,7 @@ const GOOD_SCRIPTS = [
   '<script src="viewer/vendor/GLTFLoader.js?v=20261223p1"></script>',
   '<script src="viewer/state/station-machine.js?v=20261223d"></script>',
   '<script src="viewer/state/viewer-diag.js?v=20261224a"></script>',
+  '<script src="viewer/state/viewer-bridge.js?v=20261224a"></script>',
   '<script src="viewer/pf-app.js?v=20261222o"></script>'
 ];
 

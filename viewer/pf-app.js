@@ -14229,7 +14229,9 @@
   /* ---------------- 交付版：按站场配置生成差异化三维场景 ---------------- */
   // 回传通道：Electron webview 走独立进程，需用 preload 暴露的 bridge；
   // 浏览器 iframe 仍走 parent.postMessage。两条路径并存，互不影响。
+  var ViewerBridge = window.DT_VIEWER && window.DT_VIEWER.ViewerBridge;
   function pfReply(d) {
+    if (ViewerBridge) { ViewerBridge.sendReply(window, d, location); return; }
     if (window.__viewerBridge && typeof window.__viewerBridge.post === 'function') {
       try { window.__viewerBridge.post(d); return; } catch (err) {}
     }
@@ -17104,10 +17106,10 @@
     }
     window.addEventListener('message', function (e) {
       // 只接受宿主发来的指令：iframe 下来源是 parent，桌面端由 preload 转发后来源是自身窗口
-      if (e.source && e.source !== window.parent && e.source !== window) return;
-      var d = e.data;
+      if (ViewerBridge ? !ViewerBridge.isHostMessage(e, window) : (e.source && e.source !== window.parent && e.source !== window)) return;
+      var d = ViewerBridge ? ViewerBridge.parseCommand(e.data) : e.data;
       if (!d || typeof d.type !== 'string' || d.type.indexOf('pf-') !== 0) return;
-      if (d.type === 'pf-viewer-theme') { try { __pfTheme(['light','dark','real','deepday'].indexOf(d.mode) >= 0 ? d.mode : 'light'); } catch (err) {} return; }
+      if (d.type === 'pf-viewer-theme') { try { __pfTheme(ViewerBridge ? ViewerBridge.themeMode(d.mode) : (['light','dark','real','deepday'].indexOf(d.mode) >= 0 ? d.mode : 'light')); } catch (err) {} return; }
       if (d.type === 'pf-viewer-hud') { document.body.classList.toggle('hud-min', !d.on); return; }
       // 暂停渲染时一并停掉自动旋转/缓动与主循环 rAF：它们走独立定时器与 rAF，不受主循环的暂停判断约束
       if (d.type === 'pf-viewer-pause') {
@@ -17120,8 +17122,9 @@
       // 宿主详情页布局变化：右侧面板宽度 / 底部按钮占位，右下角视角工具条按安全区让开
       if (d.type === 'pf-viewer-inset') {
         var rt = document.documentElement.style;
-        rt.setProperty('--pf-safe-r', Math.max(0, +d.right || 0) + 'px');
-        rt.setProperty('--pf-safe-b', Math.max(0, +d.bottom || 0) + 'px');
+        var iv = ViewerBridge ? ViewerBridge.insetVars(d) : { right: Math.max(0, +d.right || 0), bottom: Math.max(0, +d.bottom || 0) };
+        rt.setProperty('--pf-safe-r', iv.right + 'px');
+        rt.setProperty('--pf-safe-b', iv.bottom + 'px');
         return;
       }
       if (d.type === 'pf-viewer-resume') {

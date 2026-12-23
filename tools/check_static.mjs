@@ -14,7 +14,7 @@ const JS_FILES = [
   'viewer/parts/geo-basic.js', 'viewer/parts/geo-path.js',
   'viewer/parts/geo-vessel.js', 'viewer/parts/geo-ladder.js',
   'viewer/state/station-machine.js',
-  'viewer/state/viewer-diag.js',
+  'viewer/state/viewer-diag.js', 'viewer/state/viewer-bridge.js',
   'viewer/vendor/meshopt_decoder.js', 'viewer/vendor/GLTFLoader.js'
 ];
 const REQUIRED = ['index.html', '管道程序化建模工具.html', 'viewer.html', 'package.json', 'css/app.css', 'css/viewer.css', 'tiles'];
@@ -35,7 +35,7 @@ const VIEWER_PARTS = [
   'viewer/parts/geo-vessel.js', 'viewer/parts/geo-ladder.js'
 ];
 // P0.1 状态机模块：必须恰好引用一次且早于 pf-app.js（pf-app 在 IIFE 顶部读取 window.PF_STATE.StationMachine）
-const VIEWER_STATE = ['viewer/state/station-machine.js', 'viewer/state/viewer-diag.js'];
+const VIEWER_STATE = ['viewer/state/station-machine.js', 'viewer/state/viewer-diag.js', 'viewer/state/viewer-bridge.js'];
 // P1 A-4：GLB 解码器与 GLTFLoader（r149 官方适配）必须早于 pf-app.js、晚于 three.min.js
 const VIEWER_VENDOR = ['viewer/vendor/meshopt_decoder.js', 'viewer/vendor/GLTFLoader.js'];
 function checkViewerScriptOrder() {
