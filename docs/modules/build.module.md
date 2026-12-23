@@ -12,6 +12,7 @@
 - `npm run verify:release` → `node tools/verify_release.mjs [--dir <交付目录>] [--strict]`
 - `npm run release` → `electron-builder --win dir && node tools/make_release.mjs [--allow-demo]`
 - `npm run check` → `node tools/check_static.mjs`；`npm run test:unit` → `node --test`；`npm run verify` → `node tools/verify_all.mjs`；`npm run clean` → `node tools/clean.mjs`
+- `npm run verify:ui` → `node tools/verify_display.mjs`；`npm run verify:shots` → `node tools/verify_shots.mjs [--update-baseline] [--no-diff]`
 
 ## 文件清单
 
@@ -22,8 +23,14 @@
 | `tools/make_release.mjs` | 交付目录组装：源 Content 清单预检（缺站默认失败，`--allow-demo` 放行）→ robocopy Engine/Content → wer 改名 / licenses 收纳 → 交付 Content `manifest.json` → `Engine/VERSION.txt` → `交付说明.txt` → Engine 隐藏 |
 | `tools/verify_release.mjs` | 交付目录独立校验：Engine、VERSION 字段、manifest schema / 文件 size+sha256 / complete 一致性、≥1 站齐全、app.asar 与源码一致性（可选） |
 | `tools/check_static.mjs` | L0 静态门禁（既有，未改逻辑） |
-| `tools/verify_all.mjs` | 一键验收编排（既有，未改） |
+| `tools/verify_all.mjs` | 一键验收编排：`static → ui → shots → smoke → detail`，写 `artifacts/verify/<date>/result.json`；支持 `--skip-ui / --skip-shots / --skip-detail`（已改用 `tools/lib/harness.mjs`） |
+| `tools/verify_display.mjs` | L3 交互验收（40 项，走 `__dtApp` 公共 API 与稳定 DOM；已改用 harness 的 `launchEdge()`） |
+| `tools/verify_shots.mjs` | L5 视觉基线：无头 Edge 1600×900 抓取 6 关键视图（启动/总览/详情/切站/编辑器工作区/模型库）→ `artifacts/shots/<date>/`；与 `docs/shots/` 基准图做像素差异提示（非硬门禁，顶栏 72px 不参与）；`--update-baseline` 更新基准与 `manifest.json` |
+| `tools/lib/harness.mjs` | 验收公共库：`launchEdge()`（无头 Edge+CDP 会话、临时 profile 自动清理、异常/console.error 收集）、`runStep()`、`cleanEnv() / electronBinary() / artifactsDir() / writeJson()` |
+| `tools/probe_viewer_resources.mjs` | 查看器资源/画质/暂停探针（V-02/V-03 固化回归；未入门禁，T-04 后继） |
+| `tools/README.md` | `tools/` 分层索引：根目录=交付门禁与发布链；`tools/dev/`=开发探针（119）；`tools/assets/`=素材/瓦片/图标/补丁脚本（21）；新增脚本流向速查 |
 | `tools/clean.mjs` | 清理可重建产物（既有） |
+| `docs/shots/` | 视觉基线：6 张 JPEG 基准图 + `manifest.json` + `复核清单.md`（抓取状态、复核要点、差异口径、更新流程） |
 | `test/device-link.test.mjs` | `DeviceLink` 单测（建连超时 / 取消 / socket 身份 / line 分帧 / 拼包 / 64KB / raw / unsolicited / 重连退避 / 手动断开 / sim） |
 | `test/manifest.test.mjs` | 清单生成器单测（loadStations / buildManifest / writeManifest / computeSourceHash） |
 | `Content/manifest.json` | 当前源码 Content 清单（生成产物，当前齐全 1 站 WZ-05，缺 5 站） |
@@ -96,7 +103,14 @@ dist/川渝输气管网数字孪生监控台/
 3. `node tools/gen_content_manifest.mjs` 写出 `Content/manifest.json`：站场 6、齐全 1（WZ-05）、缺包 5（CK-01, NB-02, PJ-03, ZX-04, WP-06）。
 4. `node tools/make_release.mjs`（无 `--allow-demo`）：源 Content 缺站 → exit 1，交付目录 mtime / 文件清单不变（已实测）。
 5. `node tools/verify_release.mjs --dir <交付目录>`：正常交付 PASS（缺站仅告警）；`--strict` 下缺站 / asar 陈旧 → exit 1。
-6. `npm run verify`：static + ui + smoke + detail 全绿（由主理人执行，避免 Electron 单实例锁冲突）。
+6. `npm run verify`：static + ui（40 项）+ shots（6 视图）+ smoke + detail 全绿（由主理人执行，避免 Electron 单实例锁冲突）。2026-12-23 第四轮实测：static 1.1 s / ui 18.0 s / shots 25.2 s / smoke 2.9 s / detail 12.3 s，总 60 s；shots 差异提示 0、`pageErrors` 0。
+7. `npm run verify:shots`：6 视图全部捕获且状态断言通过 → exit 0；像素差异仅写入 `warnings`（`meanPct > 0.35%` 或 `changedPct > 1.5%` 时提示人工复核）。实测二次运行与基准：`01-boot` 0% / `02-overview` 0.13–0.15% / 其余 ≤0.01%。
+
+## 工具分层（2026-12-23 T-03）
+
+- `tools/` 根目录仅保留交付门禁与发布链稳定脚本（9 个 `.mjs` + `lib/harness.mjs` + `launcher/` + `README.md`）；`package.json` 的 npm script 只引用根目录路径。
+- 历史开发探针（`probe_* / check_* / verify_* / shoot_* / render_* / diag_jank / perf_display / cdp.mjs` 等 119 个）移入 `tools/dev/`；素材/瓦片/图标/补丁脚本（21 个，含 `fetch-tiles.js`、`make_*.py`、`patch_*.py`）移入 `tools/assets/`。搬迁为 `git mv`（历史保留）；仅 `tools/dev/verify_webview.js` 与 `tools/assets/fetch-tiles.js` 的根路径由 `..` 修正为 `../..`，其余均使用本机绝对路径或同目录 `./cdp.mjs`，不受影响。
+- 全量脚本语法检查：根目录/`lib/`/`dev/`/`assets/*.js` 共 130+ 文件 `node --check` 通过（0 语法错误）。
 
 ## 已知限制
 
@@ -109,3 +123,5 @@ dist/川渝输气管网数字孪生监控台/
 | 日期 | 变更 | 说明 |
 |---|---|---|
 | 2026-12-23 | 建立本模块文档；新增 `tools/gen_content_manifest.mjs`、`tools/verify_release.mjs`、`test/device-link.test.mjs`、`test/manifest.test.mjs`、`Content/manifest.json`；`tools/make_release.mjs` 增源 Content 清单预检（`--allow-demo`）、交付目录 manifest、`Engine/VERSION.txt`、`交付说明.txt`（保留 robocopy / wer 改名 / licenses / 隐藏 / 启动器行为）；`package.json` 增 `test:unit` / `manifest` / `verify:release`（`test:unit` 用 `node --test` 以适配本机 Node 行为） | backend |
+| 2026-12-23 | 第四轮 T-03：新增 `tools/lib/harness.mjs`，`verify_all.mjs` / `verify_display.mjs` 改用公共 harness（输出结构与 40 项断言不变）；`tools/` 分层：根目录 9 个稳定脚本 + `dev/`（119）+ `assets/`（21）+ `launcher/` + `README.md`；`package.json` 增 `verify:ui` / `verify:shots` | backend |
+| 2026-12-23 | 第四轮 T-05：新增 `tools/verify_shots.mjs` + `docs/shots/`（6 张基准图、`manifest.json`、`复核清单.md`）；纳入 `verify_all` 为 `shots` 步骤（差异仅提示，退出码由捕获与状态断言决定） | backend |

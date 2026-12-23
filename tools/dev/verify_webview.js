@@ -3,7 +3,7 @@ const electron = require('electron');
 const app = electron.app, BrowserWindow = electron.BrowserWindow, wcModule = electron.webContents;
 const path = require('path');
 const fs = require('fs');
-const ROOT = path.join(__dirname, '..');
+const ROOT = path.join(__dirname, '..', '..');   // tools/dev → 仓库根
 const OUT = path.join(ROOT, '.screenshots', 'webview_detail.png');
 
 let pass = 0, fail = 0;

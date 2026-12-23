@@ -1,0 +1,78 @@
+{
+  "schemaVersion": 1,
+  "capturedAt": "2026-12-23T05:39:48.736Z",
+  "viewport": [
+    1600,
+    900
+  ],
+  "dsf": 1,
+  "format": "jpeg",
+  "jpegQuality": 82,
+  "maskTopPx": 72,
+  "diffHint": {
+    "meanPct": 0.35,
+    "changedPct": 1.5
+  },
+  "runtime": {
+    "headless": true,
+    "browser": "Microsoft Edge (headless)",
+    "node": "v22.23.4",
+    "platform": "win32-x64"
+  },
+  "views": [
+    {
+      "id": "01-boot",
+      "name": "启动加载界面",
+      "file": "01-boot.jpg",
+      "bytes": 15453,
+      "sha256": "8d3dc7ba1788e22bae65387d5c03449d570564030d97bf2e3a446df023844c36",
+      "state": "启动加载页（进度条推进中）",
+      "expect": "深色启动页、标题与进度条可见，无花屏/白屏"
+    },
+    {
+      "id": "02-overview",
+      "name": "总览",
+      "file": "02-overview.jpg",
+      "bytes": 208721,
+      "sha256": "5c003ff4c2e7d85d565dcd572e24c4dec9ebc93be27cfc6aaae67ed16ead4632",
+      "state": "启动完成、开场动画结束后的地图总览",
+      "expect": "6 站与 5 条管段可见，左右 6 块面板在位，顶栏“演示数据”标识可见"
+    },
+    {
+      "id": "03-detail",
+      "name": "站场详情",
+      "file": "03-detail.jpg",
+      "bytes": 158298,
+      "sha256": "593868c643bd5aa276fbfaa4c78a89dd8fc977e63848b85a8021c8ec0f169924",
+      "state": "屏锦输气站详情（三维场景已切站并完成实体化）",
+      "expect": "标题为屏锦输气站，中央三维站场渲染正常，左右面板无遮挡，无加载骨架屏残留"
+    },
+    {
+      "id": "04-switch",
+      "name": "切站",
+      "file": "04-switch.jpg",
+      "bytes": 153878,
+      "sha256": "e443949e359d3bfd65238f46395a11135b96a40e09bb043bf35c1a5fab587ee3",
+      "state": "详情内切至下一站（忠县输气站）并完成实体化",
+      "expect": "标题切为忠县输气站，三维场景已重建，无加载骨架屏残留"
+    },
+    {
+      "id": "05-editor",
+      "name": "编辑器工作区",
+      "file": "05-editor.jpg",
+      "bytes": 121154,
+      "sha256": "1fa671c12ba06772c2f9300c1d6295a759df0ea40472e466aa4ea122b913b34a",
+      "state": "建模编辑器默认工作区（空工程）",
+      "expect": "顶部菜单/工具栏、左侧活动栏与场景大纲、中间网格视图、右侧检查器齐全"
+    },
+    {
+      "id": "06-library",
+      "name": "模型库",
+      "file": "06-library.jpg",
+      "bytes": 149546,
+      "sha256": "ed89c44c29896cc9a867b1abf14ec17ffb6ff5176f5d52cb12dbd7772ea2782b",
+      "state": "编辑器内打开通用模型库浮窗",
+      "expect": "模型库浮窗停靠在右侧，搜索框与资产缩略图网格渲染正常"
+    }
+  ]
+}

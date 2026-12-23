@@ -12,6 +12,8 @@
     "smoke": "electron . --smoke-test",
     "detail": "electron . --detail-test",
     "verify": "node tools/verify_all.mjs",
+    "verify:ui": "node tools/verify_display.mjs",
+    "verify:shots": "node tools/verify_shots.mjs",
     "test:unit": "node --test",
     "manifest": "node tools/gen_content_manifest.mjs",
     "verify:release": "node tools/verify_release.mjs",

@@ -1,6 +1,6 @@
 /*
  * 离线卫星瓦片下载器
- * 用法：node tools/fetch-tiles.js           下载缺失瓦片（已存在自动跳过）
+ * 用法：node tools/assets/fetch-tiles.js           下载缺失瓦片（已存在自动跳过）
  *       node tools/fetch-tiles.js --dry     只统计数量，不下载
  *
  * 输出目录：<项目根>/tiles/{z}/{y}/{x}.jpg
@@ -10,7 +10,7 @@ const https = require('https');
 const fs = require('fs');
 const path = require('path');
 
-const ROOT = path.join(__dirname, '..');
+const ROOT = path.join(__dirname, '..', '..');   // tools/assets → 仓库根
 const OUT = path.join(ROOT, 'tiles');
 const DRY = process.argv.includes('--dry');
 const TILE_BASE = 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/';

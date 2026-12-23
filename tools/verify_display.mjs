@@ -1,55 +1,17 @@
 // 展示端交互验收（L3）：无头 Edge + CDP，只走 __dtApp 公共 API 与稳定 DOM，不依赖易碎按钮 ID
 // 用法: node tools/verify_display.mjs [url]
-import { spawn } from 'child_process';
-import fs from 'fs';
-const url = process.argv[2] || 'file:///E:/PY/管道建模工具/index.html';
-const port = 9500 + Math.floor(Math.random() * 80);
-const EDGE = [
-  'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
-  'C:/Program Files/Microsoft/Edge/Application/msedge.exe'
-].find(p => fs.existsSync(p));
-if (!EDGE) { console.error('[verify_display] 未找到 Edge，无法运行 UI 验收'); process.exit(2); }
-const userDir = 'E:/PY/管道建模工具/.screenshots/_edge_profile_' + port;
-const proc = spawn(EDGE, ['--headless=new', '--no-first-run', '--disable-extensions',
-  '--remote-debugging-port=' + port, '--user-data-dir=' + userDir, '--window-size=1600,900', 'about:blank'], { stdio: 'ignore' });
-const sleep = ms => new Promise(r => setTimeout(r, ms));
-const results = [];
-const errors = [];
+import path from 'path';
+import { ROOT, sleep, launchEdge } from './lib/harness.mjs';
+
+const url = process.argv[2] || 'file:///' + path.join(ROOT, 'index.html').replace(/\\/g, '/');
 
 async function main() {
-  let tabs;
-  for (let i = 0; i < 40; i++) { try { tabs = await (await fetch(`http://127.0.0.1:${port}/json`)).json(); break; } catch (e) { await sleep(300); } }
-  const page = tabs.find(t => t.type === 'page');
-  const ws = new WebSocket(page.webSocketDebuggerUrl);
-  await new Promise(r => ws.onopen = r);
-  let id = 0; const pending = new Map();
-  ws.onmessage = e => {
-    const m = JSON.parse(e.data);
-    if (m.id && pending.has(m.id)) { pending.get(m.id)(m); pending.delete(m.id); return; }
-    if (m.method === 'Runtime.exceptionThrown') {
-      const d = m.params.exceptionDetails || {};
-      errors.push('EXC ' + (d.text || '') + ' ' + ((d.exception && (d.exception.description || d.exception.value)) || '') + ' @L' + (d.lineNumber + 1));
-    }
-    if (m.method === 'Runtime.consoleAPICalled' && m.params.type === 'error') {
-      errors.push('CONSOLE ' + (m.params.args || []).map(a => a.value || a.description || '').join(' '));
-    }
-  };
-  const send = (method, params = {}) => new Promise(r => { const n = ++id; pending.set(n, r); ws.send(JSON.stringify({ id: n, method, params })); });
-  const ev = async (expr) => {
-    const r = await send('Runtime.evaluate', { expression: expr, awaitPromise: true, returnByValue: true });
-    if (r.result && r.result.exceptionDetails) return { __err: r.result.exceptionDetails.text + ' ' + (r.result.exceptionDetails.exception && r.result.exceptionDetails.exception.description || '') };
-    return r.result && r.result.result ? r.result.result.value : undefined;
-  };
+  const s = await launchEdge({ width: 1600, height: 900, dsf: 1, url });
+  const { send, ev, wait } = s;
+  const errors = s.errors;
+  const results = [];
   const check = (name, ok, detail) => { results.push({ name, ok: !!ok, detail }); };
-  const wait = async (expr, ms) => {
-    const t0 = Date.now();
-    while (Date.now() - t0 < ms) { if (await ev(expr)) return true; await sleep(150); }
-    return false;
-  };
 
-  await send('Page.enable'); await send('Runtime.enable');
-  await send('Emulation.setDeviceMetricsOverride', { width: 1600, height: 900, deviceScaleFactor: 1, mobile: false });
-  await send('Page.navigate', { url });
   // 等待启动预加载与加载界面淡出完成（无头环境较慢，最多等 30s）
   await wait("!!(window.__dtApp && window.__dtApp.bootDone && window.__dtApp.bootDone() && !document.getElementById('bootScreen'))", 30000);
   await sleep(1800); // 开场总览动画结束
@@ -146,9 +108,8 @@ async function main() {
 
   const failed = results.filter(r => !r.ok);
   console.log(JSON.stringify({ ok: failed.length === 0, passed: results.length - failed.length, failed: failed.length, results, errors }, null, 1));
-  try { ws.close(); } catch (e) {}
-  try { proc.kill(); } catch (e) {}
-  try { fs.rmSync(userDir, { recursive: true, force: true }); } catch (e) {}
+  await s.close();
   process.exit(failed.length ? 1 : 0);
 }
-main().catch(e => { console.error('[verify_display] ' + (e && e.stack || e)); try { proc.kill(); } catch (_) {} process.exit(2); });
+
+main().catch(e => { console.error('[verify_display] ' + (e && e.stack || e)); process.exit(2); });
