@@ -8,7 +8,7 @@
 
 ## 入口
 
-- `index.html`：唯一展示端入口；`<head>` 首行内联启动控制器（`window.__dtBoot` 装配顺序固定：`station-data.js → basemap-data.js → admin-data.js → js/comm.js → js/link.js → js/state/map-nav.js → js/tiles/scheduler.js → js/app.js → js/shell.js`（`js/vendor/pako.js` 已移出启动链））。
+- `index.html`：唯一展示端入口；`<head>` 首行内联启动控制器（`window.__dtBoot` 装配顺序固定：`station-data.js → basemap-data.js → admin-data.js → js/comm.js → js/link.js → js/state/map-nav.js → js/tiles/scheduler.js → js/app.js → js/shell.js`；`js/state/data-snapshot.js` 由静态 `<script>` 在启动控制器前引入，提供 `DT_STATE.DataSnapshot` 纯函数与 `__dtApp.applySnapshot` 数据入口（`js/vendor/pako.js` 已移出启动链））。
 - `js/app.js`：地图/详情/快捷键/关于面板装配，暴露只读调试钩子 `window.__dtApp` 与 `window.__dtBoot`。
 - `js/comm.js`：通讯抽象 `window.DTComm`（`getState/getConfig/setConfig/resetConfig/connect/disconnect/send/on/off`）；`resetConfig()` 重置为 `DEFAULT_CFG` 并持久化/派发 `config`，不触碰链路状态机。
 - `js/link.js`：链路面板 `window.DTLink`（`openDrawer/closeDrawer/isDrawerOpen/toast/refresh/resetConfig/exportDiag/diagPayload`）。
@@ -50,7 +50,7 @@
 ## 验收点
 
 ```bash
-node tools/check_static.mjs          # 静态门禁（21 JS 语法 + 必需路径 + CSP 内联哈希 + 查看器脚本顺序）
+node tools/check_static.mjs          # 静态门禁（22 JS 语法 + 必需路径 + CSP 内联哈希 + 查看器脚本顺序）
 npm run verify                        # 全量验收（static/unit/ui/shots/smoke/detail/state/perf(strict)/resource/release）
 ```
 

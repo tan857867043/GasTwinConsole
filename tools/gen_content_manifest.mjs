@@ -28,7 +28,7 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 export const SOURCE_FILES = [
   'index.html',
   'css/app.css', 'css/viewer.css',
-  'js/app.js', 'js/comm.js', 'js/shell.js', 'js/link.js', 'js/state/map-nav.js',
+  'js/app.js', 'js/comm.js', 'js/shell.js', 'js/link.js', 'js/state/map-nav.js', 'js/state/data-snapshot.js',
   '管道程序化建模工具.html',
   'viewer/parts/geo-basic.js', 'viewer/parts/geo-path.js',
   'viewer/parts/geo-vessel.js', 'viewer/parts/geo-ladder.js',

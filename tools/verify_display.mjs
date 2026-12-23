@@ -105,6 +105,27 @@ async function main() {
   check('关于面板展示演示数据说明', (await ev("document.querySelector('#abNote').textContent")).includes('演示数据'), await ev("document.querySelector('#abNote').textContent"));
   await ev("document.querySelector('#aboutClose').click()");
 
+  // 9.5 外部数据快照入口（applySnapshot）：LIVE/DEMO 切换、原子拒绝与数据刷新
+  check('初始数据模式为 DEMO', (await ev("window.__dtApp.dataMode()")) === 'DEMO');
+  const rev0 = await ev("window.__dtApp.dataRevision()");
+  const snapOk = await ev("JSON.stringify(window.__dtApp.applySnapshot({meta:{updated:'2026-12-24',version:'1.1.0'},stations:[{id:'pj',pIn:6.2,flow:66.5,status:'alarm',events:[{level:'warn',time:'10:00',text:'压力波动'}]}]}))");
+  const snapRes = JSON.parse(snapOk || '{}');
+  check('合法快照应用成功并切换 LIVE', snapRes.ok === true && snapRes.dataMode === 'LIVE' && snapRes.revision === rev0 + 1, snapOk);
+  check('LIVE 模式隐藏演示标识', await ev("document.querySelector('[data-demo-label]').hidden === true"));
+  check('快照状态刷新到站场列表', await ev("(function(){var b=document.querySelector('#stationList .st-item[data-id=\"pj\"]');return !!b&&b.classList.contains('st-alarm');})()"));
+  await ev("window.__dtApp.gotoStation('pj')");
+  await wait("window.__dtApp.isDetailOpen()&&window.__dtApp.currentStation()==='pj'", 4000);
+  await sleep(300);
+  check('详情打开时快照刷新不破坏详情', (await ev("document.querySelector('#dtName').textContent")) === '屏锦输气站');
+  await ev("window.__dtApp.closeDetail()");
+  await sleep(500);
+  const snapBad = await ev("JSON.stringify(window.__dtApp.applySnapshot({stations:[{id:'nope',pIn:1}]}))");
+  const badRes = JSON.parse(snapBad || '{}');
+  check('非法快照被原子拒绝', badRes.ok === false && badRes.errors && badRes.errors.length > 0 && (await ev("window.__dtApp.dataRevision()")) === rev0 + 1, snapBad);
+  const snapDemo = await ev("JSON.stringify(window.__dtApp.applySnapshot({meta:{dataMode:'DEMO',dataLabel:'演示数据',source:'演示样例',updated:'2026-11-25',version:'1.0.0'},stations:[{id:'pj',pIn:5.96,flow:64.8,status:'normal',events:[{level:'ok',time:'14:06',text:'2# 过滤分离器差压 0.06 MPa，运行正常'}]}]}))");
+  const demoRes = JSON.parse(snapDemo || '{}');
+  check('恢复 DEMO 快照与演示标识', demoRes.ok === true && demoRes.dataMode === 'DEMO' && (await ev("document.querySelector('[data-demo-label]').hidden === false")), snapDemo);
+
   // 10. 运行时错误汇总
   check('全程无运行时/控制台错误', errors.length === 0, errors.slice(0, 6).join(' || '));
 

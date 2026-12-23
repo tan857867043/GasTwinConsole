@@ -25,6 +25,7 @@
     "build:release": "node tools/build_release.mjs",
     "verify:state": "node tools/verify_state.mjs",
     "verify:perf": "node tools/verify_perf.mjs",
+    "verify:responsive": "node tools/verify_responsive.mjs",
     "licenses": "node tools/gen_licenses.mjs"
   },
   "devDependencies": {

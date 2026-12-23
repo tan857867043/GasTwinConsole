@@ -18,6 +18,8 @@
   var NAV_NS = (typeof window !== 'undefined' && window.DT_STATE) || null;
   var MapNav = NAV_NS ? NAV_NS.MapNav : null;
   var navMachine = MapNav ? MapNav.create() : null;
+  var DataSnap = NAV_NS ? NAV_NS.DataSnapshot : null;
+  var dataRevision = 0;
   function navState() { return navMachine ? navMachine.getState() : null; }
   function navSend(ev) {
     if (!navMachine) return null;
@@ -2660,6 +2662,40 @@
     }
     if (aboutModal.classList.contains('open')) loadAboutInfo();
   }
+  // 外部实时数据快照入口（P2）：校验/归一化由 js/state/data-snapshot.js 纯函数完成，
+  // 这里只负责提交到 GAS_DATA/STATIONS 并刷新依赖数据的界面。
+  function applySnapshot(snap) {
+    if (!DataSnap) {
+      var miss = ['数据快照模块未加载'];
+      try { window.dispatchEvent(new CustomEvent('dt:snapshot-rejected', { detail: { errors: miss.slice() } })); } catch (e) {}
+      return { ok: false, errors: miss };
+    }
+    var ids = STATIONS.map(function (s) { return s.id; });
+    var res = DataSnap.normalize(GAS_DATA.meta || {}, snap, ids);
+    if (!res.ok) {
+      try { window.dispatchEvent(new CustomEvent('dt:snapshot-rejected', { detail: { errors: res.errors.slice() } })); } catch (e) {}
+      return { ok: false, errors: res.errors };
+    }
+    GAS_DATA.meta = res.meta;
+    var applied = [];
+    res.stations.forEach(function (it) {
+      var st = STATIONS.find(function (x) { return x.id === it.id; });
+      if (!st) return;
+      Object.keys(it.patch).forEach(function (k) { st[k] = it.patch[k]; });
+      applied.push(it.id);
+    });
+    dataRevision++;
+    fillAbout();
+    renderFilterCounts();
+    renderList();
+    if (detailOpen && currentStation) renderDetail(currentStation);
+    try {
+      window.dispatchEvent(new CustomEvent('dt:snapshot', {
+        detail: { revision: dataRevision, dataMode: res.meta.dataMode, ids: applied, meta: res.meta }
+      }));
+    } catch (e) {}
+    return { ok: true, errors: [], revision: dataRevision, dataMode: res.meta.dataMode, applied: applied };
+  }
   function focusableIn(el) {
     if (!el) return [];
     return Array.prototype.slice.call(el.querySelectorAll('button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])')).filter(function (x) {
@@ -3086,7 +3122,10 @@
       viewerError: function () { return viewerError ? { code: viewerError.code, message: viewerError.message, recoverable: viewerError.recoverable, at: viewerError.at } : null; },
       retryViewer: retryViewer,
       loopRunning: function () { return looping; },
-      bootDone: function () { return !bootHold; }
+      bootDone: function () { return !bootHold; },
+      applySnapshot: applySnapshot,
+      dataMode: function () { return (GAS_DATA.meta && GAS_DATA.meta.dataMode) || 'DEMO'; },
+      dataRevision: function () { return dataRevision; }
     };
   }
 
