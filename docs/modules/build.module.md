@@ -38,6 +38,7 @@
 | `docs/shots/` | 视觉基线：6 张 JPEG 基准图 + `manifest.json` + `复核清单.md`（抓取状态、复核要点、差异口径、更新流程） |
 | `test/device-link.test.mjs` | `DeviceLink` 单测（建连超时 / 取消 / socket 身份 / line 分帧 / 拼包 / 64KB / raw / unsolicited / 重连退避 / 手动断开 / sim） |
 | `test/manifest.test.mjs` | 清单生成器单测（loadStations / buildManifest / writeManifest / computeSourceHash 固定 23 文件 + 缺文件确定性 + `SOURCE_FILES` 口径断言（23 项 / 分组顺序 / 排除 vendor / 每目录至少一项 / 相对路径正斜杠）+ 与 `desktop/main.js` 的漂移守卫） |
+| `test/verify-negative.test.mjs` | `verify_release` 负向用例（清单外多余文件 / 文件 sha256 不符 / sourceHash 过期必须失败）与 `harness.runStep` `requireResult` 负向用例（无结果行、ok:false 均判失败） |
 | `test/check-static-order.test.mjs` | `check_static` 查看器脚本顺序断言的**负向验证**：把真实 `tools/check_static.mjs` 复制到临时根 + 最小夹具，覆盖顺序正确放行（含 `?v=` 查询串）、`geo-ladder` 先于 `geo-basic`、parts 排到 `pf-app.js` 之后、缺引用、只写在 HTML 注释里、重复引用、缺 `pf-app.js`、缺 `three.min.js`、`three.min.js` 排在 parts 之后共 8 种情形 |
 | `Content/manifest.json` | 当前源码 Content 清单（生成产物，`schemaVersion: 2`，当前齐全 3 站 PJ-03 / ZX-04 / WZ-05，缺 3 站 CK-01 / NB-02 / WP-06；含 `glb` 与 `assets` GLB 资产索引） |
 
@@ -119,7 +120,7 @@ dist/川渝输气管网数字孪生监控台/
 ## 验收点
 
 1. `node tools/check_static.mjs` PASS。
-2. `node --test` 全绿（2026-12-24 实测 **119 项 / 119 通过 / 0 失败**，含 `device-link`、`manifest`（固定 27 文件 + 覆盖面口径 + `SOURCE_FILES` 漂移守卫）、`diag-export`、`ipc-export-diag`、`check-static-order`、`shell`、`tile-scheduler`、`link`、`comm-config` 等）。**注意**：本机 Node v22.23.4 下 `node --test test/`（目录参数）会报 `Cannot find module ...\test`，故 `test:unit` 使用 `node --test`（自动发现 `test/**/*.test.mjs`）。
+2. `node --test` 全绿（2026-12-24 实测 **124 项 / 124 通过 / 0 失败**，含 `device-link`、`manifest`（固定 27 文件 + 覆盖面口径 + `SOURCE_FILES` 漂移守卫）、`diag-export`、`ipc-export-diag`、`verify-negative`（交付校验与 harness 负向用例）、`check-static-order`、`shell`、`tile-scheduler`、`link`、`comm-config` 等）。**注意**：本机 Node v22.23.4 下 `node --test test/`（目录参数）会报 `Cannot find module ...\test`，故 `test:unit` 使用 `node --test`（自动发现 `test/**/*.test.mjs`）。
 3. `node tools/gen_content_manifest.mjs` 写出 `Content/manifest.json`：站场 6、齐全 3（PJ-03、ZX-04、WZ-05）、缺包 3（CK-01, NB-02, WP-06）；存在 `<code>.glb` 时 `schemaVersion=2` 并保留 `assets` 段（GLB 哈希/预算）。
 4. `node tools/make_release.mjs`（无 `--allow-demo`）：源 Content 缺站 → exit 1，交付目录 mtime / 文件清单不变（已实测）。
 5. `node tools/verify_release.mjs --dir <交付目录>`：正常交付 PASS（缺站仅告警）；`--strict` 下缺站 / asar 陈旧 → exit 1。
