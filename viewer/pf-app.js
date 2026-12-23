@@ -14139,6 +14139,16 @@
     });
   } catch (eGE) {}
   PF.getErrors = function () { return (window.__pfErrors || []).slice(); };
+  // 诊断钩子收拢：只读聚合错误/画质/缓存/机位/状态机，供宿主诊断包与验收探针统一读取
+  window.__pfDiag = {
+    errors: function () { return (window.__pfErrors || []).slice(); },
+    cacheStats: function () { return (typeof PF.cacheStats === 'function') ? PF.cacheStats() : null; },
+    quality: function () { return (typeof window.__pfQualityInfo === 'function') ? window.__pfQualityInfo() : null; },
+    view: function () { return (typeof PF.getViewState === 'function') ? PF.getViewState() : null; },
+    machine: function () { return (typeof PF.getMachineState === 'function') ? PF.getMachineState() : null; },
+    machineLog: function () { return (typeof PF.getMachineLog === 'function') ? PF.getMachineLog() : []; },
+    station: function () { return window.__pfCurrentStation || null; }
+  };
   boot();
 
   /* ---------------- 统一相机缓动引擎：缩放 / 视角切换 / 旋转惯性共用 ---------------- */

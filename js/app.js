@@ -2927,7 +2927,6 @@
       animateTo(o2.lon, o2.lat, z, 1200);
     }, 260);
     // 地图提示条 12 秒后弱化，避免长期占据画面
-    setTimeout(function () { var h = $('#mapHint'); if (h) h.classList.add('dim'); }, 12000);
   }
 
   // 首屏所需瓦片清单：按当前（开场起点）视野 + 底图缓存外扩范围计算，
