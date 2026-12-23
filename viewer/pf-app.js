@@ -12973,7 +12973,7 @@
    * + ACES 色调映射与电影调色。四个全屏 pass，模糊走半分辨率。 */
   var post = {
     // 默认不启用后处理：viewer 对齐编辑器原生 ACES 渲染。需要 UE5 风格时控制台调 __pfSetPost(true)
-    enabled: false, bloomOn: false, w: 0, h: 0, quad: null,
+    enabled: false, bloomOn: false, bloomUserSet: false, w: 0, h: 0, quad: null,
     rtScene: null, rtBright: null, rtA: null, rtB: null,
     quadScene: new T.Scene(),
     quadCam: new T.OrthographicCamera(-1, 1, 1, -1, 0, 1),
@@ -13753,6 +13753,7 @@
   window.__pfSetSSRStrength = function (v) { ssr.strength = Math.max(0, Math.min(1.5, +v || 0)); if (ssr.mat) ssr.mat.uniforms.strength.value = ssr.strength; return ssr.strength; };
   window.__pfSetBloom = function (on) {
     post.bloomOn = !!on;
+    post.bloomUserSet = true;
     if (post.matFinal) post.matFinal.uniforms.bloom.value = post.bloomOn ? (post.dayMode ? 0.06 : 0.85) : 0;
     return post.bloomOn;
   };
@@ -15979,7 +15980,7 @@
         fill.color.setHex(0xc6d8eb); fill.intensity = 0.22;
         if (post.matFinal) {
           var uR = post.matFinal.uniforms;
-          uR.uDay.value = 1; uR.exposure.value = 0.95; uR.bloom.value = 0.02;
+          uR.uDay.value = 1; uR.exposure.value = 0.95; uR.bloom.value = post.bloomOn ? 0.02 : 0;
           uR.vignette.value = 0.18; uR.contrast.value = 1.0; uR.saturation.value = 1.02;
         }
         if (post.matBright) post.matBright.uniforms.threshold.value = 1.35;
@@ -16058,12 +16059,12 @@
       // === UE5-DAY-VIEWER === 与「UE5风格可视化设计」白昼同款渲染方式：
       // 线性 HDR → Bloom(阈值 1.35 / 强度 0.06) → ACES(x*0.6)·曝光 1.04·饱和 1.16·暗角 0.16 → gamma 1/2.2
       post.dayMode = true;
-      post.bloomOn = true;
+      if (!post.bloomUserSet) post.bloomOn = true;
       setPostEnabled(true);
       if (post.matBright) post.matBright.uniforms.threshold.value = 1.35;
       if (post.matFinal) {
         var mL = post.matFinal.uniforms;
-        mL.uDay.value = 1; mL.exposure.value = DAY.exposure; mL.bloom.value = 0.06;
+        mL.uDay.value = 1; mL.exposure.value = DAY.exposure; mL.bloom.value = post.bloomOn ? 0.06 : 0;
         mL.vignette.value = 0.16; mL.contrast.value = 1.0; mL.saturation.value = 1.16;
       }
     }
