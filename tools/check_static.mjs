@@ -16,7 +16,7 @@ const JS_FILES = [
   'viewer/state/station-machine.js',
   'viewer/vendor/meshopt_decoder.js', 'viewer/vendor/GLTFLoader.js'
 ];
-const REQUIRED = ['index.html', '管道程序化建模工具.html', 'package.json', 'css/app.css', 'css/viewer.css', 'tiles'];
+const REQUIRED = ['index.html', '管道程序化建模工具.html', 'viewer.html', 'package.json', 'css/app.css', 'css/viewer.css', 'tiles'];
 const fails = [];
 const t0 = Date.now();
 
@@ -25,7 +25,8 @@ const t0 = Date.now();
    校验 4 个 parts 各被引用一次、都在 viewer/pf-app.js 之前，且 geo-basic 先于 geo-path / geo-ladder，
    并且 viewer/three.min.js 先于全部 parts（parts 直接依赖全局 THREE）。
    HTML 注释里的 script 不算加载（先剥注释），src 上的 ?v= 缓存串不参与比较。 */
-const VIEWER_HTML = '管道程序化建模工具.html';
+const VIEWER_HTML = 'viewer.html';
+const EDITOR_HTML = '管道程序化建模工具.html';
 const VIEWER_APP = 'viewer/pf-app.js';
 const VIEWER_THREE = 'viewer/three.min.js';
 const VIEWER_PARTS = [
@@ -95,7 +96,7 @@ fails.push(...checkViewerScriptOrder());
    同时禁止 connect-src 放行任意 http:/https:。 */
 function checkInlineCspHash() {
   const out = [];
-  for (const file of ['index.html', VIEWER_HTML]) {
+  for (const file of ['index.html', VIEWER_HTML, EDITOR_HTML]) {
     try {
       const html = fs.readFileSync(path.join(ROOT, file), 'utf8');
       const meta = /<meta[^>]+http-equiv=["']Content-Security-Policy["'][^>]*content="([^"]*)"/i.exec(html);

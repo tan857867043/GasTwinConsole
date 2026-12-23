@@ -4,14 +4,14 @@
 
 ## 职责
 
-`管道程序化建模工具.html` + `viewer/pf-app.js`：管道/设备/阀门的程序化三维建模与编辑（Canvas 交互不在此页，编辑器为 Three.js 场景）以及展示端只读查看器（`?viewer=1`）。
+`viewer.html`（展示端只读入口，静态 `body.viewer`，仅加载查看器必需脚本）+ `管道程序化建模工具.html` + `viewer/pf-app.js`：管道/设备/阀门的程序化三维建模与编辑（Canvas 交互不在此页，编辑器为 Three.js 场景）以及展示端只读查看器（`?viewer=1`）。宿主 iframe/webview 现统一加载 `viewer.html`；编辑器入口保留完整 DOM 与 pako/utif/fbx-loader/ui-v2/v3/shot/audit 脚本并通过 `?viewer=1` 兼容旧链接。
 
 - 负责：Three.js 场景与渲染管线（白昼天空/日光阴影/PBR/IBL/后处理链）、程序化站场构建与全息生成转场、站场缓存与后台预热、自适应画质与降级矩阵、资源归属与释放、编辑态项目/模型库/发布、只读查看器（`VIEWER=true`）的切站/暂停/主题/相机控制。
 - **不负责**：宿主展示端（`index.html`/`js/*`/`css/*`，属 MOD-RENDERER）、桌面主进程与 preload（`desktop/*`，属 MOD-DESKTOP）、构建与验收脚本（`tools/*` 主体，属 MOD-BUILD）、`station-data.js` 数据口径、几何算法/格式解析（后端边界）。
 
 ## 入口与脚本加载顺序
 
-`管道程序化建模工具.html`（`<body>` 首行内联脚本检测 `?viewer=1` → 给 `body` 加 `.viewer` 类；`pf-app.js` 以 `document.body.classList.contains('viewer')` 得出 `VIEWER`）按以下顺序加载全局脚本（无构建层）：
+`viewer.html`（`<body class="viewer">` 固定只读模式；`pf-app.js` 以 `document.body.classList.contains('viewer')` 得出 `VIEWER`，加载 station-data / three / sky / 4 个 parts / meshopt_decoder / GLTFLoader / station-machine / pf-app / ui-v1，不加载编辑器 DOM 与 pako/utif/fbx-loader/ui-v2/ui-v3/shot/audit；保留最小隐藏占位节点满足只读路径通用函数）。编辑器入口 `管道程序化建模工具.html` 仍按以下顺序加载全局脚本（无构建层）：
 
 1. `viewer/three.min.js`（r149 全局 `THREE`）
 2. `viewer/pako.js`、`viewer/utif.js`、`viewer/fbx-loader.js`（仅编辑器模式注入；`?viewer=1` 查看器不加载）
@@ -20,7 +20,7 @@
 6. `viewer/pf-app.js`（主程序，单一 IIFE；编辑器与查看器共用；IIFE 顶部把 parts 导出解构成同名局部标识符）
 7. `viewer/ui-v1.js`（查看器增强）；`ui-v2.js`、`ui-v3.js`、`shot-mode.js`、`audit-mode.js` 仅编辑器模式注入，`?viewer=1` 跳过以缩短启动
 
-运行时对外全局对象是 `window.PF`（编辑器 + 查看器共用），诊断钩子为 `window.__pf*`（见下节）；**`PF_PARTS` 为 parts→pf-app 的私有装配命名空间，非对外 API，第三方/宿主不得依赖；对外契约仍只有 `window.PF`**（`window.PF_PARTS` 仅用于 `viewer/parts/*.js` 向 `pf-app.js` 单向传函数引用）。展示端以 `<iframe id="modelFrame">`（浏览器）或 `<webview id="modelFrame">`（Electron，`viewer-preload.js`）加载 `管道程序化建模工具.html?...&viewer=1`。
+运行时对外全局对象是 `window.PF`（编辑器 + 查看器共用），诊断钩子为 `window.__pf*`（见下节）；**`PF_PARTS` 为 parts→pf-app 的私有装配命名空间，非对外 API，第三方/宿主不得依赖；对外契约仍只有 `window.PF`**（`window.PF_PARTS` 仅用于 `viewer/parts/*.js` 向 `pf-app.js` 单向传函数引用）。展示端以 `<iframe id="modelFrame">`（浏览器）或 `<webview id="modelFrame">`（Electron，`viewer-preload.js`）加载 `viewer.html?...&viewer=1`。
 
 ## 拆分文件：`viewer/parts/*.js`（V-05 第一批 · 纯搬迁）
 

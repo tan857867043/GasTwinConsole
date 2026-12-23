@@ -1970,7 +1970,7 @@
     if (errBack) errBack.addEventListener('click', closeDetail);
   }
   // 版本参数强制浏览器重新加载 viewer，避免缓存旧主题（改 viewer 时递增此值）
-  var EDITOR = encodeURI('管道程序化建模工具.html') + '?v=20261222b';
+  var EDITOR = encodeURI('viewer.html') + '?v=20261224a';
 
   /* ---- 三维加载层：整场全息生成的 HUD 框架 ----
    * 站场模型本身的「全息生成」在三维查看器里完成：切站重建完成后，真实站场几何

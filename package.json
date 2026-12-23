@@ -57,6 +57,7 @@
       "station-icons/**/*",
       "tiles/**/*",
       "管道程序化建模工具.html",
+      "viewer.html",
       "desktop/**/*",
       "package.json"
     ],

@@ -26,7 +26,7 @@
 | `css/app.css` | 展示端全部样式（含 `.modal-kv` 关于面板样式） |
 | `css/ui/title-bar.png` | 顶栏装饰贴图（`index.html` 引用） |
 
-外部依赖（不属本模块，仅引用）：`station-data.js`、`basemap-data.js`、`admin-data.js`、`js/vendor/pako.js`（离线副本）、`tiles/**` 本地瓦片、`管道程序化建模工具.html`（浏览器端 iframe / 桌面端 webview 承载，`?viewer=1`）。
+外部依赖（不属本模块，仅引用）：`station-data.js`、`basemap-data.js`、`admin-data.js`、`js/vendor/pako.js`（离线副本）、`tiles/**` 本地瓦片、`viewer.html`（独立只读查看器入口，浏览器端 iframe / 桌面端 webview 承载；编辑器入口仍为 `管道程序化建模工具.html`）。
 
 ## 依赖
 

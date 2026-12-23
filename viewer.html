@@ -1,0 +1,59 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: gt-res:; media-src 'self' blob:; font-src 'self' data:; connect-src 'self' gt-res: blob: data:; worker-src 'self' blob:; frame-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<title>站场三维查看器 · Pipe Forge</title>
+<link rel="stylesheet" href="css/viewer.css?v=20261222o">
+</head>
+<body class="viewer">
+<div id="app">
+  <div class="viewer-hud" id="viewerHud">
+    <div class="vh-head">
+      <div class="vh-mark"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M3 17h5a4 4 0 0 0 4-4V9a4 4 0 0 1 4-4h4"/><circle cx="3" cy="17" r="1.4"/><circle cx="21" cy="5" r="1.4"/></svg></div>
+      <div class="vh-title"><b id="vhName">站场三维模型</b><span id="vhCode">STATION MODEL / DEMO</span></div>
+      <span class="vh-status" id="vhStatus">运行正常</span>
+    </div>
+    <div class="vh-stats" id="vhStats"></div>
+    <div class="vh-panel"><h4>主要设备 / EQUIPMENT</h4><div id="vhEquip"></div></div>
+    <div class="vh-foot"><span>左键旋转</span><span>滚轮缩放</span><span>右键平移</span></div>
+    <div class="vh-tools">
+      <button id="vhIso" class="on">轴测</button><button id="vhTop">俯视</button>
+      <button id="vhFront">正视</button><button id="vhSpin">自动旋转</button>
+    </div>
+  </div>
+</div>
+<!-- 编辑器专用占位节点：查看器只读路径中的通用函数与历史事件绑定需要这些节点存在，但不显示 -->
+<div hidden>
+  <div id="props"></div><div id="propsWrap"></div><div id="hint"></div><div id="count"></div>
+  <span id="modeChip"></span><div id="tabs"></div><div id="stats"></div><div id="pLen"></div>
+  <div id="help"></div><button id="helpClose"></button>
+  <select id="dDN"></select><select id="dColor"></select><select id="dValveKind"></select>
+  <select id="dValveColor"></select><select id="dDeviceKind"></select><select id="dDetail"></select>
+  <input id="dY" type="number"><input id="dFl" type="number"><input id="dSup" type="number">
+  <input id="chkSnap" type="checkbox" checked>
+  <button id="btnUndo"></button><button id="btnRedo"></button><button id="btnHelp"></button>
+  <button id="btnSave"></button><button id="btnLoadLocal"></button><button id="btnExport"></button>
+  <input id="fileImp" type="file"><button id="btnClear"></button><button id="btnOBJ"></button>
+  <input id="fileBG" type="file"><input id="bgW" type="number"><input id="bgRot" type="number">
+  <input id="bgX" type="number"><input id="bgZ" type="number"><input id="bgO" type="range">
+  <input id="bgShow" type="checkbox" checked><input id="chkGrid" type="checkbox" checked>
+  <input id="groundAuto" type="checkbox" checked><input id="groundY" type="number">
+  <input id="chkBg" type="checkbox" checked>
+</div>
+
+<script src="station-data.js"></script>
+<script src="viewer/three.min.js?v=20261222o"></script>
+<script src="viewer/sky.js?v=20261222o"></script>
+<script src="viewer/parts/geo-basic.js?v=20261222o"></script>
+<script src="viewer/parts/geo-path.js?v=20261222o"></script>
+<script src="viewer/parts/geo-vessel.js?v=20261222o"></script>
+<script src="viewer/parts/geo-ladder.js?v=20261222o"></script>
+<script src="viewer/vendor/meshopt_decoder.js?v=20261223p1"></script>
+<script src="viewer/vendor/GLTFLoader.js?v=20261223p1"></script>
+<script src="viewer/state/station-machine.js?v=20261223d"></script>
+<script src="viewer/pf-app.js?v=20261223d"></script>
+<script src="viewer/ui-v1.js?v=20261222o"></script>
+</body>
+</html>

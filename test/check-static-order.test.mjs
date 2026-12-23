@@ -1,6 +1,6 @@
 /* check_static 的查看器脚本顺序断言 —— 负向验证（node:test，零依赖）
    做法：把真实的 tools/check_static.mjs 复制到临时根目录，按它的 JS_FILES / REQUIRED 造最小夹具，
-   再改夹具里的 管道程序化建模工具.html 顺序，断言门禁会失败且报错指向顺序问题。
+   再改夹具里的 viewer.html 顺序，断言门禁会失败且报错指向顺序问题。
    （正向用例：当前真实工作区的 npm run check 已覆盖；这里保证「门禁真的会红」。） */
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -54,8 +54,10 @@ function makeFixture(scripts) {
   }, null, 2));
   const csp = '<meta http-equiv="Content-Security-Policy" content="default-src \'self\'; script-src \'self\'; connect-src \'self\' gt-res:;">';
   fs.writeFileSync(path.join(dir, 'index.html'), '<!doctype html><head>' + csp + '</head><title>fixture</title>');
-  fs.writeFileSync(path.join(dir, '管道程序化建模工具.html'),
+  fs.writeFileSync(path.join(dir, 'viewer.html'),
     '<!doctype html><head>' + csp + '</head><title>viewer</title>\n' + scripts.join('\n') + '\n');
+  fs.writeFileSync(path.join(dir, '管道程序化建模工具.html'),
+    '<!doctype html><head>' + csp + '</head><title>editor</title>');
   function run() {
     try {
       const out = execFileSync(process.execPath, [path.join(dir, 'tools', 'check_static.mjs')], {

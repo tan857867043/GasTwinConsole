@@ -109,7 +109,7 @@ function isProjectFileUrl(url) {
   } catch (e) { return false; }
 }
 
-const VIEWER_PAGE = path.join(APP_ROOT, '管道程序化建模工具.html');
+const VIEWER_PAGE = path.join(APP_ROOT, 'viewer.html');
 const VIEWER_PRELOAD = path.join(__dirname, 'viewer-preload.js');
 
 // webview src 只允许本项目查看器页（相对地址按 index.html 所在目录解析；允许 query/hash）
@@ -359,7 +359,7 @@ function handleRendererCrash() {
 }
 
 /* ---------------- 构建信息（打包读 VERSION.txt，开发模式现算） ----------------
-   SOURCE_FILES＝全部第一方运行时源文件（27 项），顺序口径与 tools/gen_content_manifest.mjs 逐项一致
+   SOURCE_FILES＝全部第一方运行时源文件（29 项），顺序口径与 tools/gen_content_manifest.mjs 逐项一致
    （test/manifest.test.mjs 有漂移守卫）：入口 html → 样式 → 展示端 js → 编辑器 html → viewer parts →
    查看器主程序/增强脚本 → 主进程/预加载；不含第三方 vendor（three.min.js / pako.js / utif.js / fbx-loader.js）。 */
 const SOURCE_FILES = [
@@ -367,6 +367,7 @@ const SOURCE_FILES = [
   'css/app.css', 'css/viewer.css',
   'js/app.js', 'js/comm.js', 'js/shell.js', 'js/link.js', 'js/state/map-nav.js', 'js/state/data-snapshot.js',
   '管道程序化建模工具.html',
+  'viewer.html',
   'viewer/parts/geo-basic.js', 'viewer/parts/geo-path.js',
   'viewer/parts/geo-vessel.js', 'viewer/parts/geo-ladder.js',
   'viewer/state/station-machine.js',
