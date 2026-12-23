@@ -10660,7 +10660,7 @@
             metallicFactor: (m && m.metalness != null) ? Math.max(0, Math.min(1, m.metalness)) : 0,
             roughnessFactor: (m && m.roughness != null) ? Math.max(0, Math.min(1, m.roughness)) : (m && m.shininess != null ? 0.35 : 0.6)
           },
-          doubleSided: true
+          doubleSided: m && m.side != null ? m.side === T.DoubleSide : true
         };
         if (texIndex >= 0) {
           def.pbrMetallicRoughness.baseColorTexture = { index: texIndex };
@@ -17186,7 +17186,7 @@
   }
   if (VIEWER && window.DT_VIEWER && window.DT_VIEWER.ViewerDiag) {
     // 查看器只读门面：仅暴露观察/诊断所需成员，屏蔽编辑器写入与发布接口（编辑器模式保持完整 PF）
-    window.PF = window.DT_VIEWER.ViewerDiag.readFacade(PF, ['T','ST','cam','camera','renderer','applyCam','cacheStats','setCacheBudget','getViewState','getMachineState','getMachineLog','getErrors','dispose','cancelCamAnim','markUserMoved']);
+    window.PF = window.DT_VIEWER.ViewerDiag.readFacade(PF, ['T','ST','cam','camera','renderer','applyCam','cacheStats','setCacheBudget','getViewState','getMachineState','getMachineLog','getErrors','buildStationGLB','dispose','cancelCamAnim','markUserMoved']);
   }
   showProps();
 })();
