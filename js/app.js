@@ -21,8 +21,10 @@
   var DataSnap = NAV_NS ? NAV_NS.DataSnapshot : null;
   var CamMotion = NAV_NS ? NAV_NS.CameraMotion : null;
   var MapEngine = NAV_NS ? NAV_NS.MapEngine : null;
+  var DetailTpl = NAV_NS ? NAV_NS.DetailView : null;
   if (!CamMotion) throw new Error('CameraMotion 未加载（检查 js/state/camera-motion.js 加载顺序）');
   if (!MapEngine) throw new Error('MapEngine 未加载（检查 js/state/map-engine.js 加载顺序）');
+  if (!DetailTpl) throw new Error('DetailView 未加载（检查 js/state/detail-view.js 加载顺序）');
   var dataRevision = 0;
   function navState() { return navMachine ? navMachine.getState() : null; }
   function navSend(ev) {
@@ -2253,54 +2255,8 @@
     });
   }
 
-  function flowSvg() {
-    var nodes = ['进站总阀', '过滤分离器', '计量橇', '调压支路', '出站总阀'];
-    var y0 = 34, gap = 68;
-    var svg = '<svg class="flow-svg" viewBox="0 0 252 340">';
-    var bottom = y0 + gap * (nodes.length - 1);
-    svg += '<line class="fl-line" x1="24" y1="' + y0 + '" x2="24" y2="' + bottom + '"/>';
-    svg += '<line class="fl-flow" x1="24" y1="' + y0 + '" x2="24" y2="' + bottom + '"/>';
-    nodes.forEach(function (name, i) {
-      var y = y0 + gap * i;
-      svg += '<circle class="fl-ring" cx="24" cy="' + y + '" r="8"/>';
-      svg += '<circle cx="24" cy="' + y + '" r="3" fill="#37c08a"/>';
-      svg += '<text class="fl-name" x="43" y="' + (y - 1) + '">' + esc(name) + '</text>';
-      svg += '<text class="fl-sub" x="43" y="' + (y + 13) + '">' + PH + '</text>';
-      svg += '<text class="fl-val" x="238" y="' + (y + 3) + '" text-anchor="end">' + PH + '</text>';
-    });
-    svg += '</svg>';
-    return svg;
-  }
-
-  /* 压力趋势：占位模式只画网格与两条虚线占位线 */
-  function renderTrend() {
-    var w = 286, h = 86;
-    var grid = '';
-    for (var g = 1; g <= 3; g++) {
-      var gy = (h / 4 * g).toFixed(1);
-      grid += '<line class="t-grid" x1="0" y1="' + gy + '" x2="' + w + '" y2="' + gy + '"/>';
-    }
-    var y1 = (h * 0.4).toFixed(1), y2 = (h * 0.66).toFixed(1);
-    $('#trendSvg').innerHTML = grid +
-      '<line class="t-line ph" x1="6" y1="' + y1 + '" x2="280" y2="' + y1 + '" stroke="#5ab9e6"/>' +
-      '<line class="t-line ph" x1="6" y1="' + y2 + '" x2="280" y2="' + y2 + '" stroke="#8798a8"/>';
-  }
-
-
   /* 详情打开期间仅刷新时钟；运行参数为占位符（客户尚未确定展示字段） */
   var liveTimer = null;
-  function kpiHtml() {
-    var kpis = [
-      { k: '进站压力', u: 'MPa' },
-      { k: '出站压力', u: 'MPa' },
-      { k: '瞬时流量', u: '万Nm³/d' },
-      { k: '介质温度', u: '°C' }
-    ];
-    return kpis.map(function (x) {
-      return '<div class="kpi"><div class="k-label"><span>' + x.k + '</span><span class="k-delta">' + PH + '</span></div>' +
-        '<div class="k-val">' + PH + '<em>' + x.u + '</em></div></div>';
-    }).join('');
-  }
   function startLive(st) {
     stopLive();
     $('#dtTime').textContent = new Date().toLocaleTimeString('zh-CN', { hour12: false });
@@ -2318,31 +2274,13 @@
     $('#stageCoord').textContent = 'E ' + st.lon.toFixed(4) + '° / N ' + st.lat.toFixed(4) + '°';
     $('#dtTime').textContent = new Date().toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' });
 
-    $('#flowWrap').innerHTML = flowSvg();
-    $('#eqList').innerHTML = (st.equipment || EQUIP).map(function (e) {
-      return '<div class="eq-row"><i></i>' + esc(e.name || e[0]) + '<span>' + PH + '</span></div>';
-    }).join('');
-
-    $('#kpiWrap').innerHTML = kpiHtml();
-
-    renderTrend();
+    $('#flowWrap').innerHTML = DetailTpl.flowSvg(esc, PH);
+    $('#eqList').innerHTML = DetailTpl.equipmentRows(st, EQUIP, esc, PH);
+    $('#kpiWrap').innerHTML = DetailTpl.kpiHtml(PH);
+    $('#trendSvg').innerHTML = DetailTpl.trendSvg(286, 86);
     startLive(st);
-
-    var nAlarms = (st.events || []).length || 3;
-    var rows = '';
-    for (var ai = 0; ai < nAlarms; ai++) rows += '<div class="alarm-row"><i style="background:var(--ok)"></i><p>' + PH + '</p></div>';
-    $('#alarmList').innerHTML = rows;
-
-    $('#infoRows').innerHTML = [
-      ['站场类型', st.type],
-      ['投运年份', PH],
-      ['设计压力', PH],
-      ['设计输量', PH],
-      ['值班定员', PH],
-      ['站场坐标', st.lon.toFixed(4) + ', ' + st.lat.toFixed(4)]
-    ].map(function (r) {
-      return '<div class="info-row"><span>' + r[0] + '</span><b>' + esc(r[1]) + '</b></div>';
-    }).join('');
+    $('#alarmList').innerHTML = DetailTpl.alarmRows(st, PH);
+    $('#infoRows').innerHTML = DetailTpl.infoRows(st, esc, PH);
   }
 
   // 详情页打开期间画面停更，先缓存站点周边 z15 瓦片，关闭详情时立刻是高清影像
