@@ -365,6 +365,8 @@ html, body { margin: 0; background: #040e1f; }
             </div>
           </div>
         </div>
+        <!-- I-5 轻量画质补齐提示：实体首帧已可见、着色器/贴图仍在后台补齐时提示，不遮挡场景也不拦截输入 -->
+        <div class="quality-hint" id="qualityHint" hidden aria-live="polite"><i></i><span>画质补齐中</span></div>
         <!-- 查看器显式失败态：加载失败/超时/WebGL 上下文丢失时显示，给出原因与恢复入口 -->
         <div class="stage-err" id="stageErr" hidden role="alert" aria-live="assertive">
           <div class="se-box">

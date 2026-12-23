@@ -12,9 +12,7 @@ import shutil
 from collections import defaultdict
 from pathlib import Path
 
-from PIL import Image
-
-ROOT = Path(__file__).resolve().parent.parent
+ROOT = Path(__file__).resolve().parent.parent.parent   # 项目根目录（tools/assets/ → ../..）
 TILE = 256
 
 
@@ -39,6 +37,7 @@ def collect(z, base=None, ext='.jpg'):
 
 
 def downsample(src_z):
+    from PIL import Image   # 仅降采样路径需要 Pillow；--pad-only 纯复制无需依赖
     src = collect(src_z)
     if not src:
         print('  z%d 无瓦片，跳过' % src_z)
@@ -98,7 +97,16 @@ def main():
     ap.add_argument('--src-level', type=int, default=12)
     ap.add_argument('--min-level', type=int, default=9)
     ap.add_argument('--pad', type=int, default=2, help='边缘复制圈数')
+    ap.add_argument('--pad-z9', type=int, default=5, help='z9 总览外圈补位（覆盖最大视口，默认 5）')
+    ap.add_argument('--pad-only', action='store_true', help='只做外圈补位，不重新降采样已有瓦片')
     a = ap.parse_args()
+    if a.pad_only:
+        print('仅补位低层级外圈：')
+        pad_edges(9, max(a.pad_z9, a.pad))
+        hill = ROOT / 'tiles' / 'hill'
+        if hill.exists():
+            pad_edges(9, max(a.pad_z9, a.pad), hill, '.png')
+        return
     print('生成低层级影像瓦片：')
     # 先清空产物目录，保证从 z12 源重新推导，重复运行不会层层放大
     for z in range(a.src_level - 1, a.min_level - 1, -1):
@@ -109,7 +117,7 @@ def main():
         downsample(z)
     if a.pad:
         for z in range(a.src_level - 1, a.min_level - 1, -1):
-            pad_edges(z, a.pad)
+            pad_edges(z, max(a.pad_z9, a.pad) if z == 9 else a.pad)
         hill = ROOT / 'tiles' / 'hill'
         marker = hill / '.padded_v1'
         if marker.exists():
@@ -118,7 +126,7 @@ def main():
             # z13 只在站点周边有数据，包围盒补位会凭空造出上千块假瓦片，
             # 只补总览/中景用到的 z9~z11。
             for z in (9, 10, 11):
-                pad_edges(z, a.pad, hill, '.png')
+                pad_edges(z, max(a.pad_z9, a.pad) if z == 9 else a.pad, hill, '.png')
             marker.touch()
 
 

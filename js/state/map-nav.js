@@ -168,17 +168,35 @@
     return out;
   }
 
+  /* S-5：环形事件日志（最近 100 条），记录 event/迁移前后 phase/epoch/actions，供探针与诊断包回放断点 */
+  var LOG_MAX = 100;
   function create() {
     var state = initial();
+    var log = [];
+    function push(ev, res) {
+      log.push({
+        t: (typeof performance !== 'undefined' && performance.now) ? Math.round(performance.now()) : Date.now(),
+        event: ev && ev.type ? ev.type : String(ev),
+        from: state.phase,
+        to: res.state.phase,
+        epoch: res.state.epoch,
+        accepted: !!res.accepted,
+        reason: res.reason || '',
+        actions: (res.actions || []).map(function (a) { return a.type; })
+      });
+      if (log.length > LOG_MAX) log.shift();
+    }
     return {
       getState: function () { return clone(state); },
       state: function () { return clone(state); },
+      getLog: function () { return log.slice(); },
       dispatch: function (event) {
         var res = transition(state, event);
+        push(event, res);
         state = res.state;
         return res;
       },
-      reset: function () { state = initial(); return clone(state); }
+      reset: function () { state = initial(); log.length = 0; return clone(state); }
     };
   }
 

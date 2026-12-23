@@ -341,6 +341,10 @@
         ua: (global.navigator && global.navigator.userAgent) || '',
         app: sanitize(appInfo),
         link: { state: sanitize(C.getState()), config: sanitize(C.getConfig()) },
+        // S-5：宿主导航与查看器切站状态机事件序列（环形缓冲最近 100 条），便于断点回放
+        nav: global.__dtApp && global.__dtApp.navState
+          ? { state: sanitize(global.__dtApp.navState()), log: sanitize(global.__dtApp.navLog ? global.__dtApp.navLog() : []) }
+          : undefined,
         logs: logs.slice(0, MAX_LOG).map(function (l) {
           return { t: l.t, lv: l.lv, text: maskSensitiveText(clipText(l.text, DIAG_MAX_LOG_TEXT)) };
         })

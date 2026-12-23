@@ -411,3 +411,21 @@ test('模型测试：固定种子随机事件序列（含打断/过期回执/重
     }
   }
 });
+
+test('S-5 环形事件日志：记录 event/phase/epoch/actions，上限 100 且不暴露内部数组', () => {
+  const m = SM.create();
+  m.dispatch({ type: 'SWITCH', id: 'pj', cached: true, warm: true });
+  m.dispatch({ type: 'BUILD_DONE', id: 'pj', epoch: 1, cached: true });
+  m.dispatch({ type: 'HOLO_DONE', id: 'pj', epoch: 1 });
+  const log = m.getLog();
+  assert.equal(log.length, 3);
+  assert.deepEqual(log.map(x => x.event), ['SWITCH', 'BUILD_DONE', 'HOLO_DONE']);
+  assert.deepEqual(log.map(x => x.to), ['loading', 'holo', 'ready']);
+  assert.ok(Array.isArray(log[0].actions) && log[0].actions.length > 0);
+  log.push({ event: 'TAMPER' });
+  assert.equal(m.getLog().length, 3, 'getLog 必须返回副本');
+  for (let i = 0; i < 130; i++) m.dispatch({ type: 'USER_CAMERA' });
+  assert.equal(m.getLog().length, 100, '日志环形缓冲上限 100');
+  m.reset();
+  assert.equal(m.getLog().length, 0);
+});

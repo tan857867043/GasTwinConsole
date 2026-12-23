@@ -1939,6 +1939,10 @@
     clearTimeout(hideStageSkel._t);
     hideStageSkel._t = setTimeout(function () { stageSkel.classList.remove('run'); }, 320);
   }
+  // I-5：非阻塞「画质补齐中」提示（实体首帧已可见、后台预热/全息收尾中），不拦截输入
+  var qualityHintEl = $('#qualityHint');
+  function showQualityHint() { if (qualityHintEl) qualityHintEl.hidden = false; }
+  function hideQualityHint() { if (qualityHintEl) qualityHintEl.hidden = true; }
 
   /* ---- 三维视图宿主 ----
    * 桌面端：把 <iframe> 换成 <webview>（独立 renderer 进程），切站重建不卡地图。
@@ -2105,6 +2109,7 @@
       finishSkelProgress();
       clearTimeout(skelTimer);
       hideStageSkel();
+      hideQualityHint();
       if (d.id) navSend({ type: 'HOLO_DONE', id: d.id });
       return;
     }
@@ -2133,7 +2138,8 @@
       } else {
         // 场景已构建、全息正在实体化：进度按真实阶段推进；只有完全收不到回执时才兜底收起
         skelReach(SKEL_CAP_HOLO, 60);
-        skelTimer = setTimeout(function () { hideStageSkel(); }, SKEL_WATCHDOG_HOLO_MS);
+        showQualityHint();
+        skelTimer = setTimeout(function () { hideStageSkel(); hideQualityHint(); }, SKEL_WATCHDOG_HOLO_MS);
       }
       return;
     }
@@ -2378,6 +2384,7 @@
     if (warpTimer) { clearTimeout(warpTimer); warpTimer = 0; var wEl = $('#warp'); if (wEl) wEl.classList.remove('on'); }
     clearTimeout(skelTimer); skelTimer = 0;
     hideStageSkel();
+    hideQualityHint();
     if (!detailOpen) {
       // 俯冲中途取消（按 Esc / 切站）：终止俯冲动画与过渡态，平滑回到总览，不留悬挂标记
       if (anim) { cancelAnimationFrame(anim); anim = null; }
@@ -2882,6 +2889,7 @@
       toggleSide: toggleSide,
       isDetailOpen: function () { return detailOpen; },
       navState: navState,
+      navLog: function () { return navMachine ? navMachine.getLog() : []; },
       currentStation: function () { return currentStation ? currentStation.id : null; },
       perf: perfSnapshot,
       togglePerfHud: togglePerfHud,

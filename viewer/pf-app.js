@@ -14914,6 +14914,7 @@
   };
   // 切站状态机只读快照（探针 / 门禁断言用：phase / epoch / stationId / previewShown / userMoved / holoKind）
   PF.getMachineState = function () { return stationMachine ? stationMachine.getState() : null; };
+  PF.getMachineLog = function () { return stationMachine ? stationMachine.getLog() : []; };
   // 站点相机参数（预览点云与真实场景共用，保证点云切到真实场景时镜头完全一致、无跳变）
   function stationViewParams(id, cfg, ui, realBB) {
     var siteCam = ui ? normSiteCam(ui && ui.siteCam) : siteCamOf(id);

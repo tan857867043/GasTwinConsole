@@ -304,3 +304,20 @@ test('模型测试：固定种子随机事件序列（含返回打断/过期回�
     }
   }
 });
+
+test('S-5 环形事件日志：记录宿主导航事件序列与动作，上限 100 且返回副本', () => {
+  const m = NAV.create();
+  m.dispatch({ type: 'SELECT', id: 'pj', ready: true });
+  m.dispatch({ type: 'OPEN', id: 'pj', ready: true });
+  m.dispatch({ type: 'SCENE_READY', id: 'pj', epoch: 1 });
+  const log = m.getLog();
+  assert.equal(log.length, 3);
+  assert.deepEqual(log.map(x => x.event), ['SELECT', 'OPEN', 'SCENE_READY']);
+  assert.ok(log.every(x => typeof x.epoch === 'number' && typeof x.t === 'number' && Array.isArray(x.actions)));
+  log.push({ event: 'TAMPER' });
+  assert.equal(m.getLog().length, 3);
+  for (let i = 0; i < 130; i++) m.dispatch({ type: 'CLEAR_ERROR' });
+  assert.equal(m.getLog().length, 100);
+  m.reset();
+  assert.equal(m.getLog().length, 0);
+});
