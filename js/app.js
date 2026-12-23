@@ -420,7 +420,7 @@
     }
   }
 
-  function getTile(z, x, y) {
+  function getTile(z, x, y, silentWarm) {
     var key = z + '/' + x + '/' + y;
     var t = tiles.get(key);
     if (t) {
@@ -443,11 +443,12 @@
     if (!srcs.length) return null;
 
     t = { ok: false, fail: false, img: new Image() };
+    var warmReq = !!silentWarm;
     try { t.img.decoding = 'async'; } catch (e) {}
     var si = 0, isRemote = false;
     function next() {
       if (si >= srcs.length) {
-        if (!t.fail) { t.fail = true; t.failT = performance.now(); tileFail++; failCached++; checkOffline(); }
+        if (!t.fail) { t.fail = true; t.failT = performance.now(); if (!warmReq) tileFail++; failCached++; checkOffline(); }
         return;
       }
       var src = srcs[si++];
@@ -2336,7 +2337,8 @@
     function step() {
       for (var n = 0; n < 8 && i < jobs.length; n++, i++) {
         var it = jobs[i];
-        if (it.hill) getHill(it.z, it.x, it.y); else getTile(it.z, it.x, it.y);
+        // 预热请求的缺图失败不计入 tileFail：预热批次在返回动画期间才返回的异步错误不应表现为「返回途中瓦片失败增长」
+        if (it.hill) getHill(it.z, it.x, it.y); else getTile(it.z, it.x, it.y, true);
       }
       if (i < jobs.length) laterDetail(step, 12);
     }

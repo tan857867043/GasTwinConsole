@@ -134,11 +134,12 @@ async function leakCase() {
   log(`[leak] preloading target=${target}`);
   if (!target) return;
   await ev(`window.__dtApp.gotoStation(${JSON.stringify(target)})`);
-  // 等查看器收到切换指令（postMessage 异步）：避免首帧采在旧站状态上产生假阳性
-  for (let i = 0; i < 40; i++) {
+  // 等查看器真正收到切换指令（后台预加载阶段 view.preloading 也可能等于 target，不能用它判定）：
+  // 以宿主详情已打开且目标站进入 pending/current 为准，避免首帧采在旧站状态上产生假阳性
+  for (let i = 0; i < 120; i++) {
     const s = await sample();
     const v = s.w && s.w.view;
-    if ((v && (v.preloading === target || v.cur === target)) || (s.w && s.w.cur === target)) break;
+    if (s.h.open && ((v && v.cur === target) || s.w.cur === target || s.w.pend === target || (v && v.stationId === target))) break;
     await sleep(50);
   }
   const rec = { station: target, tag: 'leak', samples: [], shots: [] };
