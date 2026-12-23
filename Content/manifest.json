@@ -20,7 +20,7 @@
       "pkg": {
         "name": "PJ-03.pkg",
         "size": 187359,
-        "sha256": "e2aed19d5c097b2695823fd971cc733c39ce0734bae95898dcb882fade9078cc"
+        "sha256": "ae52b1f436192c81326bed8fbe00becb5b07a86469274bb8c2bb3e62abc16a49"
       },
       "res": {
         "name": "PJ-03.res",
@@ -29,8 +29,8 @@
       },
       "glb": {
         "name": "PJ-03.glb",
-        "size": 6282920,
-        "sha256": "816fd124a31d4ea1b559904c27e400170d9c829f7736806c2db01a6600acf551"
+        "size": 6282320,
+        "sha256": "1b261f7062415a128f5f4dabc7f7112f70795cf5f75e22a9088584b5b741556b"
       }
     },
     {
@@ -39,7 +39,7 @@
       "pkg": {
         "name": "ZX-04.pkg",
         "size": 258725,
-        "sha256": "046c5903ff0711599503c521fb526d9032bb4713754c9c46450fef81f3d3ba42"
+        "sha256": "e447a73e2ac1ae854845cd4205b65a38c4839a706edbce2e5683ab196cabe902"
       },
       "res": {
         "name": "ZX-04.res",
@@ -48,8 +48,8 @@
       },
       "glb": {
         "name": "ZX-04.glb",
-        "size": 12227052,
-        "sha256": "7912944f31707ce72262169941dddb1429a771ce03b90d695343da0b6a331260"
+        "size": 12258092,
+        "sha256": "29c619faea0f778c7da39ce89f5e1ee7fa59600581bc63d390e4fe8d8dc51567"
       }
     },
     {
@@ -57,8 +57,8 @@
       "complete": true,
       "pkg": {
         "name": "WZ-05.pkg",
-        "size": 195798,
-        "sha256": "8d19bcca8c11c01ed73b7120ba0ea9aa0d6a8fd01e31a1a537a7b2fb66cbd0e6"
+        "size": 195799,
+        "sha256": "c512570e9ca4f2c51e41b806681af6d89f39c2c64ce7662dca265452d0688638"
       },
       "res": {
         "name": "WZ-05.res",
@@ -67,8 +67,8 @@
       },
       "glb": {
         "name": "WZ-05.glb",
-        "size": 8728088,
-        "sha256": "6d5165f49094f428865e5544cfb63208a1a77f6875e8f6fd894ed0bbe051020d"
+        "size": 8727796,
+        "sha256": "c74e10493faa8a41e5bbebd8b41a4e9c156c0684c66db2205a460871f3379720"
       }
     },
     {
@@ -84,12 +84,12 @@
     "WP-06"
   ],
   "assets": {
-    "generatedAt": "2026-12-23T13:22:02.958Z",
+    "generatedAt": "2026-12-23T14:26:31.680Z",
     "pipeline": "editor-GLB → dedup/instance/join/prune → WebP(<=2K) → meshopt",
     "PJ-03": {
       "name": "PJ-03.glb",
-      "bytes": 6282920,
-      "sha256": "816fd124a31d4ea1b559904c27e400170d9c829f7736806c2db01a6600acf551",
+      "bytes": 6282320,
+      "sha256": "1b261f7062415a128f5f4dabc7f7112f70795cf5f75e22a9088584b5b741556b",
       "triangles": 129740,
       "drawCalls": 29,
       "textures": 14,
@@ -105,16 +105,16 @@
         "KHR_mesh_quantization"
       ],
       "alerts": [],
-      "sourceBytes": 39627736,
-      "sourceSha256": "ec9e76e389cf7dbbafef5096368eb88da3793b6778a6b00687ad23f0c0b63f82"
+      "sourceBytes": 39627136,
+      "sourceSha256": "1927013021975e9ad1d754d81bf7235541cce00656920ebc29f96de58b5ead54"
     },
     "ZX-04": {
       "name": "ZX-04.glb",
-      "bytes": 12227052,
-      "sha256": "7912944f31707ce72262169941dddb1429a771ce03b90d695343da0b6a331260",
+      "bytes": 12258092,
+      "sha256": "29c619faea0f778c7da39ce89f5e1ee7fa59600581bc63d390e4fe8d8dc51567",
       "triangles": 479164,
-      "drawCalls": 40,
-      "textures": 5,
+      "drawCalls": 41,
+      "textures": 6,
       "maxTex": 512,
       "extensionsUsed": [
         "EXT_meshopt_compression",
@@ -127,13 +127,13 @@
         "KHR_mesh_quantization"
       ],
       "alerts": [],
-      "sourceBytes": 42106408,
-      "sourceSha256": "ae5bfdd0f771ca540cd3b2c6402f2e8e016fa34ea42ad8eed1772e56a7e146e6"
+      "sourceBytes": 42300528,
+      "sourceSha256": "defa67795c71b18481b53e88220522c3d2cadfa48e152d7b291e445de0aa556e"
     },
     "WZ-05": {
       "name": "WZ-05.glb",
-      "bytes": 8728088,
-      "sha256": "6d5165f49094f428865e5544cfb63208a1a77f6875e8f6fd894ed0bbe051020d",
+      "bytes": 8727796,
+      "sha256": "c74e10493faa8a41e5bbebd8b41a4e9c156c0684c66db2205a460871f3379720",
       "triangles": 223744,
       "drawCalls": 77,
       "textures": 16,
@@ -149,8 +149,8 @@
         "KHR_mesh_quantization"
       ],
       "alerts": [],
-      "sourceBytes": 42141148,
-      "sourceSha256": "290ec2bf1dbc6e31e4d64226aaec8342d056bb0f99c918b375ad8281a5b5f0ab"
+      "sourceBytes": 42140856,
+      "sourceSha256": "a05870a61d889704a2baa365ebf7f97b9b3987034e942c81c80ea5ce88e7da92"
     }
   }
 }
