@@ -9,7 +9,7 @@
 
   /* ---------------- 宿主导航状态机（P0.1，js/state/map-nav.js） ----------------
      「地图总览 ↔ 站场详情」的 phase 与 epoch 由纯状态机唯一拥有：epoch 即 detailSeq，
-     过期定时器/回执凭 epoch 失效；副作用（俯冲/打开详情/返回/清场）仍由入口函数按迁移结果执行。 */
+     过期定时器/回执凭 epoch 失效；副作用统一由 applyNavActions 按迁移返回的 actions 唯一执行。 */
   // 底图瓦片调度核心（P0.2 / T-1，js/tiles/scheduler.js）：选层 / 可见集 / 父级垫底 / 预取 / 淘汰 / 并发队列
   // 默认启用；?tileScheduler=0 回退到内联旧实现一版以便定位视觉回归。
   var TILE_NS = (typeof window !== 'undefined' && window.DT_TILES) || null;
@@ -29,7 +29,31 @@
     if (!navMachine) return null;
     var res = navMachine.dispatch(ev);
     if (res && res.state && res.state.epoch !== detailSeq) detailSeq = res.state.epoch;
+    if (res && res.accepted) applyNavActions(res.actions || []);
     return res;
+  }
+  // 导航状态机 actions 的唯一副作用执行点：入口函数只负责 dispatch，不再各自实现副作用
+  function applyNavActions(actions) {
+    for (var i = 0; i < actions.length; i++) {
+      var a = actions[i];
+      switch (a.type) {
+        case 'startDive': navStartDive(a.id); break;
+        case 'openDetailLater': navOpenDetailLater(a.id); break;
+        case 'openDetail':
+          var st = STATIONS.find(function (x) { return x.id === a.id; });
+          if (st) performOpenDetail(st);
+          break;
+        case 'cancelTimers': navCancelTimers(); break;
+        case 'returnToMap': navReturnToMap(a.from); break;
+        case 'clearActive': navClearActive(); break;
+        case 'showError': navShowError(a.code, a.message); break;
+        case 'clearError': navClearError(); break;
+        case 'retryBuild': retryViewer(); break;
+        case 'sceneReady':
+        case 'holoDone':
+          break;
+      }
+    }
   }
   var MONO_FONT = '12px "JetBrains Mono", "Cascadia Mono", Consolas, monospace';
   var LABEL_FONT = '600 15px "Microsoft YaHei", "PingFang SC", "Segoe UI", sans-serif';
@@ -1678,8 +1702,17 @@
     if (detailOpen) return;
     // 导航状态迁移：overview/returning/diving → diving（epoch 递增，旧 enterTimer 失效）
     var navSel = navSend({ type: 'SELECT', id: s.id });
-    if (!navSel) detailSeq++;
-    var seq = detailSeq;
+    if (!navSel) {
+      detailSeq++;
+      navStartDive(s.id);
+      navOpenDetailLater(s.id);
+    }
+  }
+
+  // action: startDive —— 俯冲动画 + 详情层过渡态 + 桌面端并行预热查看器
+  function navStartDive(id) {
+    var s = STATIONS.find(function (x) { return x.id === id; });
+    if (!s) return;
     activeId = s.id;
     var p = stationScreen.get(s.id);
     var sx = p ? p.x : W / 2, sy = p ? p.y : H / 2;
@@ -1702,16 +1735,20 @@
       viewerPost({ type: 'pf-viewer-resume', id: s.id });
       switchViewerStation(s);
     }
+  }
+
+  // action: openDetailLater —— 详情面板等地图俯冲基本完成（MODEL_DELAY）再展开
+  function navOpenDetailLater(id) {
+    var seq = detailSeq;
     if (enterTimer) clearTimeout(enterTimer);
-    // 详情面板等地图俯冲基本完成（MODEL_DELAY）再展开：缓存命中时也不提前盖住俯冲动画，
-    // 查看器在后台并行预热，面板展开时三维模型已就绪。
-    var enterDelay = MODEL_DELAY;
+    // 缓存命中时也不提前盖住俯冲动画，查看器在后台并行预热，面板展开时三维模型已就绪。
     enterTimer = setTimeout(function () {
       enterTimer = null;
       // 代次不符（期间已被返回/切站接管）或已打开详情：丢弃这次迟到回调
       if (seq !== detailSeq || detailOpen) return;
-      openDetail(s);
-    }, enterDelay);
+      var s = STATIONS.find(function (x) { return x.id === id; });
+      if (s) openDetail(s);
+    }, MODEL_DELAY);
   }
 
   /* ======================= 站场导航树 ======================= */
@@ -1836,15 +1873,22 @@
   }
   function setViewerError(code, message, recoverable) {
     viewerError = { code: code || 'VIEWER_ERROR', message: message || '三维查看器发生错误', at: Date.now(), recoverable: !!recoverable };
-    renderViewerError();
-    navSend({ type: 'FAIL', code: viewerError.code, message: viewerError.message });
-    try { console.warn('[viewer-error] ' + viewerError.code + ': ' + viewerError.message); } catch (err) {}
+    var res = navSend({ type: 'FAIL', code: viewerError.code, message: viewerError.message });
+    if (!res) navShowError(viewerError.code, viewerError.message);
   }
   function clearViewerError() {
     if (!viewerError) return;
     viewerError = null;
+    var res = navSend({ type: 'CLEAR_ERROR' });
+    if (!res) navClearError();
+  }
+  // action: showError / clearError
+  function navShowError(code, message) {
     renderViewerError();
-    navSend({ type: 'CLEAR_ERROR' });
+    try { console.warn('[viewer-error] ' + code + (message ? ': ' + message : '')); } catch (err) {}
+  }
+  function navClearError() {
+    renderViewerError();
   }
   // 重试：重置查看器宿主与状态，重新加载三维页；若详情页仍打开则自动切回当前站
   function retryViewer() {
@@ -2344,18 +2388,27 @@
   }
 
   function openDetail(st) {
-    var wasOpen = detailOpen;
     // 导航状态迁移：俯冲到达（diving → detail-loading/ready）或详情内直选上下站（detail-* → detail-*）；
     // 场景是否已就绪决定直接进入 detail-ready（命中缓存/已构建）还是 detail-loading（等待 skeleton/HUD 回执）
     if (navMachine) {
       var navN = navState();
       var sceneReady = !!(viewerReady && ((sceneReadyId === st.id && lastSceneId === st.id) || viewerCached[st.id]));
+      var res;
       if (navN && navN.phase === 'diving' && navN.stationId === st.id) {
-        navSend({ type: 'OPEN', id: st.id, ready: sceneReady });
+        res = navSend({ type: 'OPEN', id: st.id, ready: sceneReady });
       } else {
-        navSend({ type: 'SELECT', id: st.id, direct: true, ready: sceneReady, cached: !!viewerCached[st.id] });
+        res = navSend({ type: 'SELECT', id: st.id, direct: true, ready: sceneReady, cached: !!viewerCached[st.id] });
       }
-    } else detailSeq++;
+      if (!res || !res.accepted) return;
+      return;
+    }
+    detailSeq++;
+    performOpenDetail(st);
+  }
+
+  // action: openDetail —— 真正展开详情层并驱动三维场景切换（由 applyNavActions 触发）
+  function performOpenDetail(st) {
+    var wasOpen = detailOpen;
     cancelDetailTimers();
     if (enterTimer) { clearTimeout(enterTimer); enterTimer = null; }
     currentStation = st;
@@ -2419,7 +2472,15 @@
     }
     // 导航状态迁移：diving（取消俯冲）/ detail-*（关闭详情）→ returning；epoch 递增使过期回调失效
     var navClose = navSend({ type: 'CLOSE' });
-    if (!navClose) detailSeq++;
+    if (!navClose) {
+      detailSeq++;
+      navCancelTimers();
+      navReturnToMap('diving');
+    }
+  }
+
+  // action: cancelTimers —— 统一终止详情生命周期内的定时器与过渡态
+  function navCancelTimers() {
     cancelDetailTimers();
     document.body.classList.remove('entering');
     if (enterTimer) { clearTimeout(enterTimer); enterTimer = null; }
@@ -2428,6 +2489,10 @@
     clearTimeout(skelTimer); skelTimer = 0;
     hideStageSkel();
     hideQualityHint();
+  }
+
+  // action: returnToMap —— 按当前详情层状态执行「俯冲取消」或「详情关闭返回总览」
+  function navReturnToMap() {
     if (!detailOpen) {
       // 俯冲中途取消（按 Esc / 切站）：终止俯冲动画与过渡态，平滑回到总览，不留悬挂标记
       if (anim) { cancelAnimationFrame(anim); anim = null; }
@@ -2478,9 +2543,14 @@
       mapView.classList.remove('diving');
       animateTo(ov.lon, ov.lat, zOv, 900);
     }, 260);
-    laterDetail(function () { activeId = null; lastFrameDraw = 0; }, 1200);
     // 详情淡出 + 拉回总览完成后：导航状态机 returning → overview
     laterDetail(function () { navSend({ type: 'RETURN_DONE' }); }, 1220);
+  }
+
+  // action: clearActive —— 返回总览完成后的收尾清理
+  function navClearActive() {
+    activeId = null;
+    lastFrameDraw = 0;
   }
 
   // 详情页内切换上/下一站（循环）
