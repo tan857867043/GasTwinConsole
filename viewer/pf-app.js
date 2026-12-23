@@ -15613,6 +15613,56 @@
     stationAssetsPending[sid] = p;
     return p;
   }
+  /* A-4：GLB 新格式运行时加载（.pkg.assets.schemaVersion >= 2）
+     标准 GLB + EXT_meshopt_compression + EXT_texture_webp + KHR_mesh_quantization，
+     由 viewer/vendor/GLTFLoader.js + meshopt_decoder.js（r149 官方适配）解析。
+     成功时直接把 gltf.scene 放入当前构建组 modelsG，跳过旧 FBX 解析与程序化重建；
+     失败返回 false，由 viewerLoadSaved 自动回退 .res 旧路径。 */
+  var pfGltfLoader = null;
+  async function loadStationGLB(sid, assetInfo, abortFn) {
+    if (typeof GLTFLoader === 'undefined' || typeof MeshoptDecoder === 'undefined') return false;
+    var t0 = performance.now();
+    var name = (assetInfo && assetInfo.glb) || (stationCodeOf(sid) + '.glb');
+    try {
+      var ab = await fetchStationPkg(name);
+      if (!ab) return false;
+      if (abortFn && abortFn()) return 'abort';
+      if (!pfGltfLoader) {
+        pfGltfLoader = new GLTFLoader();
+        if (MeshoptDecoder && MeshoptDecoder.ready) pfGltfLoader.setMeshoptDecoder(MeshoptDecoder);
+      }
+      var gltf = await new Promise(function (res, rej) { pfGltfLoader.parse(ab, '', res, rej); });
+      if (abortFn && abortFn()) return 'abort';
+      var root = gltf && gltf.scene;
+      if (!root) return false;
+      root.updateMatrixWorld(true);
+      root.traverse(function (o) {
+        if (!o.isMesh) return;
+        o.matrixAutoUpdate = false;   // P2 E-2：静态站场关闭逐帧矩阵更新
+        var mats = Array.isArray(o.material) ? o.material : [o.material];
+        mats.forEach(function (m) {
+          if (m && m.map && renderer) {
+            try { m.map.anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy()); } catch (eA) {}
+          }
+        });
+      });
+      modelsG.add(root);
+      window.__viewerSource = 'published-glb';
+      window.__viewerUsingSaved = sid;
+      window.__pfProfGlb = { file: name, bytes: ab.byteLength, ms: Math.round(performance.now() - t0),
+        meshes: assetInfo.drawCalls || 0, triangles: assetInfo.triangles || 0 };
+      var rec = window.PF_STATIONS && window.PF_STATIONS[sid];
+      var m0 = (rec && rec.model) || {};
+      var statsEl = document.getElementById('vhStats');
+      if (statsEl) statsEl.innerHTML = '管段 <b>' + (m0.pipes || []).length + '</b> · 阀门 <b>' + (m0.valves || []).length +
+        '</b> · 设备 <b>' + (m0.devices || []).length + '</b> · GLB 压缩模型';
+      return true;
+    } catch (e) {
+      console.warn('[GLB] 加载失败，回退旧 .res 包：' + name, e);
+      return false;
+    }
+  }
+
   // 发布数据里的 ui 只回填影响几何/显示的少量字段（不改相机，展示端自己控制镜头）
   function applyViewerUI(ui) {
     if (!ui) return;
@@ -15652,6 +15702,12 @@
         if (model) {
           const pipes = (model.pipes || []).length, models = (model.models || []).length;
           if (pipes || models) {
+            // A-4：新格式优先（schemaVersion=2），直接加载压缩 GLB；失败/缺失自动回退下面 .res 路径
+            if (rec.assets && rec.assets.schemaVersion >= 2) {
+              var glbOk = await loadStationGLB(sid, rec.assets, abortFn);
+              if (glbOk === 'abort') return 'abort';
+              if (glbOk) return true;
+            }
             ST.sel = null; ST.drawPts = [];
             clearMeasure(); clearGroup(checkG);
             window.__pfSiteUi[sid] = rec.ui || null;
@@ -16775,9 +16831,9 @@
                 requestAnimationFrame(function () {
                   if (seq === stationSeq) {
                     if (window.__pfPendingStation === id) window.__pfPendingStation = '';
-                    window.__pfLoadTiming = { station: id, source: loaded ? 'saved' : 'demo', cache: false,
+                    window.__pfLoadTiming = { station: id, source: loaded ? (window.__viewerSource || 'saved') : 'demo', cache: false,
                       probeMs: Math.round(t1 - t0), buildMs: Math.round(t2 - t1), totalMs: Math.round(performance.now() - t0),
-                      prof: { saved: window.__pfProfSaved || null, fbx: window.__pfProfFbx || null, holo: window.__pfProfHolo || null,
+                      prof: { saved: window.__pfProfSaved || null, glb: window.__pfProfGlb || null, fbx: window.__pfProfFbx || null, holo: window.__pfProfHolo || null,
                         warm: window.__pfProfWarm || null, decodes: (window.__pfProf && window.__pfProf.decodes) || [] } };
                     pfReply({ type: 'pf-viewer-switched', id: id });
                     // 场景为空等情况下全息层未启动：立刻回执完成并推进相机（状态机 HOLO_DONE 迁移），避免上层加载层 HUD 干等

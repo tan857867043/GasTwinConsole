@@ -2,7 +2,8 @@
    检查项：
      1. Engine/ 存在
      2. Engine/VERSION.txt 字段齐全（version/buildTime/commit/sourceHash/electron）
-     3. Content/manifest.json 存在、schemaVersion===1；每个记录文件 size/sha256 与磁盘一致；
+     3. Content/manifest.json 存在、schemaVersion 1/2；每个记录文件 size/sha256 与磁盘一致；
+        schemaVersion=2 时额外校验 manifest.assets 中 GLB 的哈希、体积/draw call/贴图预算与 .pkg.assets 一致；
         complete 标志与 pkg/res 存在性一致
      4. 至少 1 个站完整（complete=true）；缺站默认只告警（--strict 视为失败）
      5. 若 node_modules/@electron/asar 可用：比对 dist/win-unpacked/resources/app.asar 内
@@ -79,8 +80,8 @@ if (!fs.existsSync(manifestFile)) {
   catch (e) { fail('Content/manifest.json 解析失败：' + e.message); }
 }
 if (manifest) {
-  if (manifest.schemaVersion !== 1) fail('manifest.schemaVersion 应为 1，实际 ' + manifest.schemaVersion);
-  else pass('manifest.schemaVersion = 1');
+  if (manifest.schemaVersion !== 1 && manifest.schemaVersion !== 2) fail('manifest.schemaVersion 应为 1 或 2，实际 ' + manifest.schemaVersion);
+  else pass('manifest.schemaVersion = ' + manifest.schemaVersion);
   if (!Array.isArray(manifest.stations) || !manifest.stations.length) {
     fail('manifest.stations 为空或非数组');
   } else {
@@ -90,7 +91,7 @@ if (manifest) {
     const missingList = [];
     for (const st of manifest.stations) {
       const code = String((st && st.code) || '');
-      for (const kind of ['pkg', 'res']) {
+      for (const kind of ['pkg', 'res', 'glb']) {
         const ent = st && st[kind];
         if (!ent) continue;
         const name = String(ent.name || '');
@@ -123,6 +124,26 @@ if (manifest) {
         badFlag++;
         fail('站 ' + code + ' 的 complete 标志与 pkg/res 存在性不一致');
       }
+      // A-5：GLB 资产哈希、预算与 .pkg.assets 索引一致性
+      const ae = manifest.assets && manifest.assets[code];
+      if (ae || st.glb) {
+        if (!ae) { fail('站 ' + code + ' 有 GLB 但 manifest.assets 缺索引'); continue; }
+        const gf = path.join(contentDir, ae.name || code + '.glb');
+        if (!fs.existsSync(gf)) { fail('manifest.assets.' + code + ' 文件不存在：' + ae.name); continue; }
+        if (fs.statSync(gf).size !== ae.bytes || sha256File(gf) !== ae.sha256) { fail('GLB ' + ae.name + ' 与 manifest.assets 哈希/体积不一致'); continue; }
+        if (ae.bytes > 15 * 1024 * 1024) fail('GLB ' + ae.name + ' 超 15MB 预算：' + ae.bytes);
+        if (ae.drawCalls > 120) fail('GLB ' + ae.name + ' draw call 超 120 预算：' + ae.drawCalls);
+        if (ae.maxTex > 2048) fail('GLB ' + ae.name + ' 贴图超 2K 预算：' + ae.maxTex);
+        const pkgFile = path.join(contentDir, code + '.pkg');
+        try {
+          const zlib = require('node:zlib');
+          const pb = fs.readFileSync(pkgFile);
+          const body = pb.toString('ascii', 0, 4) === 'GTPK' ? pb.subarray(8) : pb;
+          const raw = (pb.toString('ascii', 0, 4) === 'GTPK' && (pb[5] & 1)) ? zlib.gunzipSync(body) : body;
+          const pj = JSON.parse(raw.toString('utf8'));
+          if (!pj.assets || pj.assets.schemaVersion !== 2 || pj.assets.sha256 !== ae.sha256) fail(code + '.pkg 的 assets 索引与 GLB 不一致');
+        } catch (eP) { fail(code + '.pkg assets 校验失败：' + eP.message); }
+      }
       if (st && st.complete) completeList.push(code); else missingList.push(code);
     }
     if (!badFiles) pass('manifest 内文件大小与 sha256 全部与磁盘一致（' + manifest.stations.length + ' 站）');
@@ -141,7 +162,8 @@ if (manifest) {
 
 /* 5. app.asar 与当前源码一致性（可选依赖；仅在校验源码构建产物时有意义） */
 const asarArchive = path.join(ROOT, 'dist', 'win-unpacked', 'resources', 'app.asar');
-const asarTargets = ['index.html', 'js/app.js', 'desktop/main.js'];
+const asarTargets = ['index.html', 'js/app.js', 'desktop/main.js', 'js/state/map-nav.js',
+  'js/tiles/scheduler.js', 'viewer/state/station-machine.js', 'viewer/vendor/GLTFLoader.js'];
 let asarMod = null;
 try { asarMod = require('@electron/asar'); } catch (e) { asarMod = null; }
 if (!asarMod || typeof asarMod.extractFile !== 'function') {

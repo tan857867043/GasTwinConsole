@@ -82,7 +82,7 @@ try {
     try { return JSON.parse(r); } catch (e) { return { err: String(r) }; }
   };
   const wvState = async () => {
-    return await wvEval("JSON.stringify({cur:window.__pfCurrentStation||null,pend:window.__pfPendingStation||'',timing:window.__pfLoadTiming||null,src:window.__viewerSource||'',usingSaved:window.__viewerUsingSaved||'',cached:!!(window.__pfCache&&window.__pfCache[window.__pfCurrentStation]),preloadDone:!!window.__pfPreloadDone,inc:(window.__pfIncompleteAssets&&Object.keys(window.__pfIncompleteAssets))||[],holo:(typeof window.__pfQualityInfo==='function'?window.__pfQualityInfo().holo:null),quality:(typeof window.__pfQualityInfo==='function'?(window.__pfQualityInfo().level):null),cache:(window.PF&&PF.cacheStats?PF.cacheStats():null)})");
+    return await wvEval("JSON.stringify({cur:window.__pfCurrentStation||null,pend:window.__pfPendingStation||'',timing:window.__pfLoadTiming||null,src:window.__viewerSource||'',usingSaved:window.__viewerUsingSaved||'',cached:!!(window.__pfCache&&window.__pfCache[window.__pfCurrentStation]),preloadDone:!!window.__pfPreloadDone,inc:(window.__pfIncompleteAssets&&Object.keys(window.__pfIncompleteAssets))||[],glb:window.__pfProfGlb||null,holo:(typeof window.__pfQualityInfo==='function'?window.__pfQualityInfo().holo:null),quality:(typeof window.__pfQualityInfo==='function'?(window.__pfQualityInfo().level):null),cache:(window.PF&&PF.cacheStats?PF.cacheStats():null)})");
   };
 
   async function visit(id, round, raw) {

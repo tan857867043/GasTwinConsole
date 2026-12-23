@@ -281,7 +281,7 @@ function handleRendererCrash() {
 }
 
 /* ---------------- 构建信息（打包读 VERSION.txt，开发模式现算） ----------------
-   SOURCE_FILES＝全部第一方运行时源文件（25 项），顺序口径与 tools/gen_content_manifest.mjs 逐项一致
+   SOURCE_FILES＝全部第一方运行时源文件（27 项），顺序口径与 tools/gen_content_manifest.mjs 逐项一致
    （test/manifest.test.mjs 有漂移守卫）：入口 html → 样式 → 展示端 js → 编辑器 html → viewer parts →
    查看器主程序/增强脚本 → 主进程/预加载；不含第三方 vendor（three.min.js / pako.js / utif.js / fbx-loader.js）。 */
 const SOURCE_FILES = [
@@ -292,6 +292,7 @@ const SOURCE_FILES = [
   'viewer/parts/geo-basic.js', 'viewer/parts/geo-path.js',
   'viewer/parts/geo-vessel.js', 'viewer/parts/geo-ladder.js',
   'viewer/state/station-machine.js',
+  'viewer/vendor/meshopt_decoder.js', 'viewer/vendor/GLTFLoader.js',
   'viewer/pf-app.js',
   'viewer/sky.js', 'viewer/ui-v1.js', 'viewer/ui-v2.js', 'viewer/ui-v3.js',
   'viewer/shot-mode.js', 'viewer/audit-mode.js',

@@ -13,7 +13,8 @@ const JS_FILES = [
   'station-data.js', 'basemap-data.js', 'admin-data.js', 'viewer/pf-app.js',
   'viewer/parts/geo-basic.js', 'viewer/parts/geo-path.js',
   'viewer/parts/geo-vessel.js', 'viewer/parts/geo-ladder.js',
-  'viewer/state/station-machine.js'
+  'viewer/state/station-machine.js',
+  'viewer/vendor/meshopt_decoder.js', 'viewer/vendor/GLTFLoader.js'
 ];
 const REQUIRED = ['index.html', '管道程序化建模工具.html', 'package.json', 'css/app.css', 'css/viewer.css', 'tiles'];
 const fails = [];
@@ -33,6 +34,8 @@ const VIEWER_PARTS = [
 ];
 // P0.1 状态机模块：必须恰好引用一次且早于 pf-app.js（pf-app 在 IIFE 顶部读取 window.PF_STATE.StationMachine）
 const VIEWER_STATE = ['viewer/state/station-machine.js'];
+// P1 A-4：GLB 解码器与 GLTFLoader（r149 官方适配）必须早于 pf-app.js、晚于 three.min.js
+const VIEWER_VENDOR = ['viewer/vendor/meshopt_decoder.js', 'viewer/vendor/GLTFLoader.js'];
 function checkViewerScriptOrder() {
   const out = [];
   let html = '';
@@ -48,7 +51,7 @@ function checkViewerScriptOrder() {
   }
   const pos = name => order.indexOf(name);
   const cnt = name => order.filter(x => x === name).length;
-  for (const p of [...VIEWER_STATE, ...VIEWER_PARTS, VIEWER_APP]) {
+  for (const p of [...VIEWER_STATE, ...VIEWER_VENDOR, ...VIEWER_PARTS, VIEWER_APP]) {
     const n = cnt(p);
     if (n === 0) out.push(`${VIEWER_HTML} 未引用 ${p}`);
     else if (n > 1) out.push(`${VIEWER_HTML} 重复引用 ${p}（${n} 次）`);
@@ -60,7 +63,8 @@ function checkViewerScriptOrder() {
   else if (VIEWER_PARTS.some(p => pos(VIEWER_THREE) > pos(p))) {
     out.push(`${VIEWER_THREE} 必须在 viewer/parts/* 之前加载（parts 依赖全局 THREE）`);
   }
-  for (const p of VIEWER_STATE) {
+  for (const p of [...VIEWER_STATE, ...VIEWER_VENDOR]) {
+    if (pos(VIEWER_THREE) > pos(p)) out.push(`${VIEWER_THREE} 必须在 ${p} 之前加载（依赖全局 THREE）`);
     if (pos(p) > pos(VIEWER_APP)) out.push(`${p} 必须在 ${VIEWER_APP} 之前加载（位置 ${pos(p)} > ${pos(VIEWER_APP)}）`);
   }
   for (const p of VIEWER_PARTS) {

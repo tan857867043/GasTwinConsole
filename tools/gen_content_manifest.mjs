@@ -20,7 +20,7 @@ import { fileURLToPath } from 'node:url';
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
 // 源码哈希的固定文件顺序（VERSION.txt.sourceHash 与 app:info 开发模式共用此口径）
-// 覆盖面＝全部第一方运行时源文件（25 项）：入口 html → 样式 → 展示端 js → 编辑器 html →
+// 覆盖面＝全部第一方运行时源文件（27 项）：入口 html → 样式 → 展示端 js → 编辑器 html →
 // 查看器 parts（按 HTML 加载顺序）→ 查看器主程序/增强脚本 → 主进程/预加载。
 // 不含第三方 vendor（three.min.js / pako.js / utif.js / fbx-loader.js）。
 // 排序只服务确定性哈希，不要求等于 HTML 加载顺序（后者由 tools/check_static.mjs 断言）。
@@ -33,6 +33,7 @@ export const SOURCE_FILES = [
   'viewer/parts/geo-basic.js', 'viewer/parts/geo-path.js',
   'viewer/parts/geo-vessel.js', 'viewer/parts/geo-ladder.js',
   'viewer/state/station-machine.js',
+  'viewer/vendor/meshopt_decoder.js', 'viewer/vendor/GLTFLoader.js',
   'viewer/pf-app.js',
   'viewer/sky.js', 'viewer/ui-v1.js', 'viewer/ui-v2.js', 'viewer/ui-v3.js',
   'viewer/shot-mode.js', 'viewer/audit-mode.js',

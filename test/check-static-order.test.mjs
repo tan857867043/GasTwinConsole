@@ -24,6 +24,8 @@ const GOOD_SCRIPTS = [
   '<script src="viewer/parts/geo-path.js?v=20261222o"></script>',
   '<script src="viewer/parts/geo-vessel.js?v=20261222o"></script>',
   '<script src="viewer/parts/geo-ladder.js?v=20261222o"></script>',
+  '<script src="viewer/vendor/meshopt_decoder.js?v=20261223p1"></script>',
+  '<script src="viewer/vendor/GLTFLoader.js?v=20261223p1"></script>',
   '<script src="viewer/state/station-machine.js?v=20261223d"></script>',
   '<script src="viewer/pf-app.js?v=20261222o"></script>'
 ];
