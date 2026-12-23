@@ -168,7 +168,8 @@
   sun.position.set(DAY.sunPos[0], DAY.sunPos[1], DAY.sunPos[2]);
   sun.castShadow = true;
   // === SHADOW-NO-MOIRE === 阴影贴图抗自阴影摩尔纹（大面积地面在斜射光下的「波浪纹」）：
-  // 1) 贴图从 2048 提到 4096，单 texel 覆盖从 ~8.6cm 降到 ~4.3cm；
+  // 1) 贴图默认 4096（展示端高档），单 texel 覆盖从 ~8.6cm 降到 ~4.3cm；V-03 起按画质档分档
+  //    （高 4096 / 中 2048 / 低 1024，见 setShadowQuality 与 applyQuality）；
   // 2) normalBias 沿接收面法线偏移，专门消除平面自阴影；深度 bias 只做小幅兜底，避免整体浮影。
   sun.shadow.mapSize.set(4096, 4096);
   const sc = sun.shadow.camera;
@@ -5153,21 +5154,61 @@
   }
 
   /* ---------------- 重建 ---------------- */
-  function clearGroup(g) {
-    while (g.children.length) {
-      const c = g.children.pop();
-      c.traverse ? c.traverse(o => {
-        // Sprite（文字贴片/标注）同样持有自建材质与贴图，必须一起释放
-        if (!(o.isMesh || o.isLine || o.isSprite)) return;
-        if (o.geometry) o.geometry.dispose();
-        // 仅释放自建材质（如文字贴片/线框手柄），共享材质保留
-        if (o.userData.ownMaterial && o.material) {
-          if (o.material.map) o.material.map.dispose();
-          o.material.dispose();
+  /* ---------------- 资源归属释放（V-02） ----------------
+     站场/模型树里混着两类资源：
+     ① 共享：材质 MAT.*、LMAT、markMatCache / markTexCache、手柄常驻贴图、Sky/地面等（绝不能 dispose，否则黑模）；
+     ② 自建：文字贴片 Sprite、设备铭牌、盲板标牌、手柄线框/命中盒等，创建时标记 userData.ownMaterial = true。
+     统一规则：几何一律释放（Sprite 的几何是 three 模块级单例，释放会波及全场景 Sprite，跳过）；
+     只有 ownMaterial 材质才释放其贴图槽与材质本身，且按对象去重（同一自建材质可能挂多个网格，如盲板铭牌 rp1/rp2）；
+     envMap 属于场景公共环境反射，不在归属资源里，不动。 */
+  var PF_TEX_SLOTS = ['map', 'alphaMap', 'normalMap', 'roughnessMap', 'metalnessMap', 'emissiveMap', 'aoMap', 'lightMap',
+    'bumpMap', 'displacementMap', 'specularMap', 'clearcoatMap', 'clearcoatNormalMap', 'clearcoatRoughnessMap',
+    'sheenColorMap', 'sheenRoughnessMap', 'transmissionMap', 'thicknessMap', 'anisotropyMap', 'iridescenceMap',
+    'iridescenceThicknessMap', 'reflectionMap', 'gradientMap', 'matcap'];
+  function pfIsSharedTex(t) {
+    if (!t) return true;
+    try {
+      if (typeof WHITE_TEX !== 'undefined' && t === WHITE_TEX) return true;
+      if (typeof BLACK_TEX !== 'undefined' && t === BLACK_TEX) return true;
+      if (t === pfWhite1 || t === pfRoughTex || t === groundTex) return true;
+      for (var k in markTexCache) { if (markTexCache[k] === t) return true; }
+    } catch (e) {}
+    return false;
+  }
+  function disposeOwnedTree(root) {
+    if (!root || typeof root.traverse !== 'function') return;
+    var geos = new Set(), mats = new Set(), texs = new Set();
+    root.traverse(function (o) {
+      if (!(o.isMesh || o.isLine || o.isPoints || o.isSprite)) return;
+      if (o.geometry && !o.isSprite && !geos.has(o.geometry)) {
+        geos.add(o.geometry);
+        try { o.geometry.dispose(); } catch (e1) {}
+      }
+      if (!(o.userData && o.userData.ownMaterial) || !o.material) return;
+      var list = Array.isArray(o.material) ? o.material : [o.material];
+      for (var i = 0; i < list.length; i++) {
+        var m = list[i];
+        if (!m || mats.has(m)) continue;
+        mats.add(m);
+        for (var j = 0; j < PF_TEX_SLOTS.length; j++) {
+          var t = m[PF_TEX_SLOTS[j]];
+          if (!t || texs.has(t) || pfIsSharedTex(t)) continue;
+          texs.add(t);
+          try { t.dispose(); } catch (e2) {}
         }
-      }) : null;
-      if (c.parent) c.parent = null;
+        try { m.dispose(); } catch (e3) {}
+      }
+    });
+  }
+  function clearGroup(g) {
+    if (!g) return;
+    var kids = g.children.slice();
+    for (var i = 0; i < kids.length; i++) {
+      var c = kids[i];
+      try { disposeOwnedTree(c); } catch (e) {}
+      c.parent = null;
     }
+    g.children.length = 0;
   }
   // 按 sel 精确移除世界里的构件组（增量重建用）
   function removeWorldSel(type, id) {
@@ -5175,7 +5216,7 @@
       const s = c.userData.sel;
       if (!s || s.type !== type || (id != null && s.id !== id)) return;
       world.remove(c);
-      c.traverse(o => { if (o.geometry) o.geometry.dispose(); });
+      try { disposeOwnedTree(c); } catch (e) {}
     });
   }
   // 同材质的静态网格合批：几千个小 Mesh（螺栓/支墩/法兰）合并成少量 draw call
@@ -13780,6 +13821,12 @@
     t.needsUpdate = true;
     return t;
   })();
+  // 1×1 黑贴图：低档关 Bloom 时接到 tBloom，让 FS_FINAL 的 bloom 增益乘 0（不沿用上一帧残留的亮部贴图）
+  var BLACK_TEX = (function () {
+    var t = new T.DataTexture(new Uint8Array([0, 0, 0, 255]), 1, 1, T.RGBAFormat);
+    t.needsUpdate = true;
+    return t;
+  })();
   var ao = {
     enabled: true, want: true, perfOk: true, w: 0, h: 0, ok: false, strength: 0.65,
     radiusMul: 0.8, biasMul: 0.012, intensity: 2.2, thicknessMul: 1.0,
@@ -14072,6 +14119,7 @@
     var typ = hdr ? T.HalfFloatType : T.UnsignedByteType;
     var pdt = new T.DepthTexture(2, 2);
     pdt.type = T.UnsignedIntType;
+    // 已接受折中：MSAA 4x 在 RT 创建时固定（运行期降档不重建 RT，见 applyQuality 注释）
     post.rtScene = new T.WebGLRenderTarget(2, 2, { minFilter: T.LinearFilter, magFilter: T.LinearFilter, type: typ, depthBuffer: true, stencilBuffer: false, depthTexture: pdt, samples: renderer.capabilities.isWebGL2 ? 4 : 0 });
     var opt = { minFilter: T.LinearFilter, magFilter: T.LinearFilter, type: typ, depthBuffer: false, stencilBuffer: false };
     post.rtBright = new T.WebGLRenderTarget(2, 2, opt);
@@ -14352,8 +14400,9 @@
     renderer.setRenderTarget(post.rtScene);
     renderer.render(scene, camera);
     // 屏幕空间反射：复用 AO 法线/深度 + 半分辨率材质遮罩，在 HDR 线性空间叠加近场反射
+    // 降级矩阵（V-03）：SSR 只在高档（qLevel>1）跑；不改写 ssr.enabled，升档后自动恢复
     var baseTex = post.rtScene.texture;
-    if (ssr.enabled && ssr.ok && (typeof qLevel === 'undefined' || qLevel > 0)) {
+    if (ssr.enabled && ssr.ok && qLevel > 1) {
       try {
         if (!ao.quad) aoInit();
         if (ao.ok) {
@@ -14365,8 +14414,9 @@
         }
       } catch (e) { ssr.ok = false; console.warn('SSR pass 失败', e); baseTex = post.rtScene.texture; }
     }
-    // 辉光关闭时跳过亮部提取与四轮模糊，直接合成，省 5 个全屏 pass
-    if (post.bloomOn) {
+    // 辉光：低档（qLevel===0）整段跳过（省 5 个全屏 pass），tBloom 接黑贴图而不是沿用旧贴图
+    var bloomActive = post.bloomOn && qLevel > 0;
+    if (bloomActive) {
       post.quad.material = post.matBright;
       post.matBright.uniforms.tDiffuse.value = baseTex;
       renderer.setRenderTarget(post.rtBright); renderer.render(post.quadScene, post.quadCam);
@@ -14381,6 +14431,8 @@
       q.tDiffuse.value = post.rtA.texture; q.dir.value.set(0, 2.4 / post.rtA.height);
       renderer.setRenderTarget(post.rtB); renderer.render(post.quadScene, post.quadCam);
       post.matFinal.uniforms.tBloom.value = post.rtB.texture;
+    } else {
+      post.matFinal.uniforms.tBloom.value = BLACK_TEX;
     }
     post.quad.material = post.matFinal;
     post.matFinal.uniforms.tBase.value = baseTex;
@@ -14388,10 +14440,16 @@
     post.matFinal.uniforms.tAO.value = WHITE_TEX;
     post.matFinal.uniforms.aoStrength.value = 0;
     // 先合成到 LDR 缓冲，再过 FXAA 收边，最后输出到屏幕（与 UE5 风格页 MSAA + FXAA 的双重抗锯齿一致）
-    renderer.setRenderTarget(post.rtFX); renderer.render(post.quadScene, post.quadCam);
-    post.quad.material = post.matFXAA;
-    post.matFXAA.uniforms.tDiffuse.value = post.rtFX.texture;
-    renderer.setRenderTarget(null); renderer.render(post.quadScene, post.quadCam);
+    // 降级矩阵（V-03）：最低档（qLevel===0）跳过 rtFX 与 FXAA，合成结果直接上屏；升档自动恢复完整路径
+    if (qLevel === 0) {
+      renderer.setRenderTarget(null);
+      renderer.render(post.quadScene, post.quadCam);
+    } else {
+      renderer.setRenderTarget(post.rtFX); renderer.render(post.quadScene, post.quadCam);
+      post.quad.material = post.matFXAA;
+      post.matFXAA.uniforms.tDiffuse.value = post.rtFX.texture;
+      renderer.setRenderTarget(null); renderer.render(post.quadScene, post.quadCam);
+    }
   }
 
   function resize() {
@@ -14409,12 +14467,31 @@
   }
   window.addEventListener('resize', resize);
   var viewerPaused = false;   // 详情关闭时由上层页面通知暂停渲染
-  /* 自适应质量：帧间隔持续偏高就降像素比（最低档再关 AO），流畅时逐级恢复。
-   * 只在 viewer 模式启用，编辑器保持全质量。
-   * 注意：任何档位都不关阴影 —— ①关 shadowMap 后已编译的材质不会自动重编译，阴影回不来；
-   * ②60Hz 垂直同步下平均帧间隔恒为 16.7ms，旧恢复阈值(<13.5ms)永远达不到，一旦降档就永久低画质；
-   * ③进站加载/全息转场期间帧率天然偏低，不参与采样，避免转场把画质档位拉低。 */
+  /* 自适应质量 + 降级矩阵（V-03）：帧间隔持续偏高就降档，流畅时逐级恢复；只在 viewer 模式生效，编辑器保持全质量。
+   * 档位效果（applyQuality 管像素比/AO/阴影贴图尺寸，postRender 管 SSR/Bloom/FXAA 的 pass 门控，不改写 post.bloomOn / ssr.enabled）：
+   *   高档 2：dpr=min(2,dpr)    AO 按 ao.want  SSR 开  Bloom 开  FXAA 开  阴影 4096
+   *   中档 1：dpr=min(1.25,dpr) AO 开         SSR 关  Bloom 开  FXAA 开  阴影 2048
+   *   低档 0：dpr=min(0.8,dpr)  AO 关         SSR 关  Bloom 关  FXAA 关  阴影 1024
+   * 任何档位都不关 shadowMap 总开关 —— ①关 shadowMap 后已编译的材质不会自动重编译，阴影回不来；只调贴图尺寸；
+   * ②60Hz 垂直同步下平均帧间隔恒为 16.7ms，恢复阈值 (<18ms) 只在实测更快时升档，避免永久低画质；
+   * ③进站加载/全息转场期间帧率天然偏低，不参与采样，避免转场把画质档位拉低。
+   * 已接受折中：post.rtScene / ao.rtScene 的 MSAA 4x 在创建时固定（见 postInit / aoInit），运行期降档不重建 RT，
+   *              避免缩放抖动与 RT 资源反复重分配；降档靠像素比 + pass 裁剪拿到主要收益。 */
   var qLevel = 2, qCheck = 0, qFrames = 0, qTime = 0, qLast = 0;
+  var qAuto = true;            // 手动 __pfSetQuality(0/1/2) 后置 false（自适应不再改档），'auto' 恢复自适应
+  var qShadowSize = 4096;      // 当前档位阴影贴图边长（实际值以 sun.shadow.mapSize 为准，预热期间会临时缩到 256）
+  function setShadowQuality(size) {
+    var sz = Math.max(256, Math.min(8192, Math.round(+size || 4096)));
+    if (typeof sun !== 'undefined' && sun && sun.shadow) {
+      if (sun.shadow.mapSize.x !== sz || sun.shadow.mapSize.y !== sz) {
+        // three 在 shadow.map 非空时直接复用旧贴图，只改 mapSize 不会重建：必须显式释放旧 map 再改尺寸
+        if (sun.shadow.map) { try { sun.shadow.map.dispose(); } catch (e) {} sun.shadow.map = null; }
+        sun.shadow.mapSize.set(sz, sz);
+      }
+    }
+    qShadowSize = sz;
+    return sz;
+  }
   function applyQuality() {
     const dpr = Math.min(2, window.devicePixelRatio || 1);
     if (qLevel === 0) renderer.setPixelRatio(Math.min(0.8, dpr));
@@ -14423,9 +14500,13 @@
     aoSetSize(app.clientWidth, app.clientHeight);
     ao.perfOk = qLevel > 0;               // 最低质量档关掉 AO 保帧率
     ao.enabled = ao.want && ao.perfOk;
+    setShadowQuality(qLevel === 0 ? 1024 : qLevel === 1 ? 2048 : 4096);
+    try { loopSchedule(); } catch (eQ) {}   // 画质变更后确保主循环在跑（暂停中由 loopPausedNow 拦截，不会强行恢复）
   }
   function adaptQuality(now) {
     if (!VIEWER) return;
+    // 手动指定档位期间不做自适应（避免诊断/验收脚本刚设的档位被帧率采样改掉）
+    if (!qAuto) { qLast = 0; qFrames = 0; qTime = 0; qCheck = now; return; }
     // 点云等待/分片预热阶段帧间隔天然偏长（着色器分片编译），同样不参与采样，避免把画质档位拉低
     if ((pfHolo && pfHolo.on) || (pfPreview && (pfPreview.pts || pfPreview.target > 0))) { qLast = 0; qFrames = 0; qTime = 0; qCheck = now; return; }
     if (qLast) { qFrames++; qTime += Math.min(100, now - qLast); }
@@ -14437,6 +14518,51 @@
     if (avg > 21 && qLevel > 0) { qLevel--; applyQuality(); }
     else if (avg < 18 && qLevel < 2) { qLevel++; applyQuality(); }
   }
+  // 画质诊断钩子（V-03）：ssr/bloom/fxaa 返回「当前档位下实际是否生效」——后处理链未启用（编辑器默认）时一律 false
+  window.__pfQualityInfo = function () {
+    var postOn = !!post.enabled;
+    return {
+      level: qLevel, auto: qAuto,
+      dpr: Math.round(renderer.getPixelRatio() * 1000) / 1000,
+      ao: !!(ao.want && ao.perfOk),
+      ssr: !!(postOn && ssr.enabled && ssr.ok && qLevel > 1),
+      bloom: !!(postOn && post.bloomOn && qLevel > 0),
+      fxaa: !!(postOn && qLevel > 0),
+      shadow: (typeof sun !== 'undefined' && sun && sun.shadow) ? sun.shadow.mapSize.x : qShadowSize,
+      post: postOn,
+      running: !!loopOn,
+      paused: !!viewerPaused,
+      holo: !!(pfHolo && pfHolo.on)
+    };
+  };
+  // 0/1/2 手动锁定档位（不再自适应），'auto' 恢复自适应
+  window.__pfSetQuality = function (lvl) {
+    if (lvl === 'auto' || lvl == null) { qAuto = true; qLast = 0; qFrames = 0; qTime = 0; qCheck = performance.now(); return window.__pfQualityInfo(); }
+    var n = Math.round(+lvl);
+    if (isNaN(n)) return window.__pfQualityInfo();
+    n = Math.max(0, Math.min(2, n));
+    qAuto = false;
+    qLevel = n;
+    try { applyQuality(); } catch (e) {}
+    return window.__pfQualityInfo();
+  };
+  function loopPausedNow() {
+    if (document.hidden) return true;   // 页面不可见（最小化/切后台/宿主隐藏）：rAF 本来就不触发，停掉调度不空转
+    if (VIEWER && viewerPaused && !(pfHolo && pfHolo.on)) return true;
+    return false;
+  }
+  var loopRaf = 0, loopOn = false;
+  function loopSchedule() {
+    if (loopRaf) return;
+    if (loopPausedNow()) { loopOn = false; return; }
+    loopOn = true;
+    loopRaf = requestAnimationFrame(loop);
+  }
+  function loopStop() {
+    if (loopRaf) { try { cancelAnimationFrame(loopRaf); } catch (e) {} loopRaf = 0; }
+    loopOn = false;
+    qLast = 0; qFrames = 0; qTime = 0;
+  }
   var pfPreview = { pts: null, mat: null, pivot: null, opacity: 0, target: 0, baseSize: 0.4, token: 0, last: 0,
     userMoved: false, yMin: 0, yMax: 1, floatAmp: 0.05, n: 0,
     holo: 0, holoTarget: 0 };   // 点云预览状态（首帧 loop 同步执行前就要就绪）；userMoved=等待期用户是否手动动过镜头
@@ -14444,12 +14570,16 @@
   window.__pfNextPaint = function (cb) {
     var done = false;
     var fin = function () { if (!done) { done = true; cb(); } };
+    try { loopSchedule(); } catch (e0) {}   // 主循环可能处于停 rAF 状态（暂停/隐藏）：先确保恢复再等帧
     requestAnimationFrame(function () { setTimeout(fin, 0); });
     setTimeout(fin, 80);
   };
   function loop(now) {
-    requestAnimationFrame(loop);
-    if (VIEWER && viewerPaused && !(pfHolo && pfHolo.on)) { qLast = 0; return; }
+    loopRaf = 0;
+    // 暂停/页面隐藏时不重新调度（停 rAF，不再每帧空转）；恢复由 loopSchedule 触发
+    if (loopPausedNow()) { loopOn = false; qLast = 0; qFrames = 0; qTime = 0; return; }
+    loopOn = true;
+    loopRaf = requestAnimationFrame(loop);
     applyKeys();
     stepZoomDamp();   // 缩放阻尼逼近（每帧平滑拉向滚轮目标）
     if (VIEWER) pfPreviewTick(now || performance.now());
@@ -14457,16 +14587,41 @@
     var nowT = now || performance.now();
     adaptQuality(nowT);
     if (VIEWER && pfHolo && pfHolo.on) pfHoloTick(nowT);
-    // 环境反射按需重拍：编辑后 260ms 空闲合并一次；观察中心移动超过 7m 且 800ms 节流
+    // 环境反射按需重拍：编辑后 260ms 空闲合并一次（主题/站点变化触发的 envMarkDirty/envCaptureNow 仍是即时的）；
+    // 观察中心移动超过 7m 且距上次捕捉 ≥2s（V-03：原 800ms 节流在连续旋转/平移时仍会频繁重拍 CubeCamera+PMREM）
     if (envDirty && nowT - envLastTry > 260) envCaptureNow();
-    else if (nowT - envLastCapture > 800 && cam.target.distanceTo(envLastPos) > 7) envMarkDirty();
+    else if (nowT - envLastCapture > 2000 && cam.target.distanceTo(envLastPos) > 7) envMarkDirty();
     // 三维网格光场：贴着当前站场地面标高（groundY 随切站变化），高亮中心跟随观察目标
     if (deepBgG && deepBgG.visible) pfDeepGridSync();
     postRender();
   }
-  loop();
+  loop(performance.now());
+  // 页面重新可见时恢复主循环（隐藏期间 rAF 停调度；viewer 暂停中由 loopPausedNow 拦截）
+  document.addEventListener('visibilitychange', function () { if (!document.hidden) { try { loopSchedule(); } catch (e) {} } });
   envMarkDirty();
   window.PF = { T: T, ST: ST, DEV_NOZ: DEV_NOZ, AUTO_NOZ: AUTO_NOZ, rebuild: rebuild, finishDraw: finishDraw, setMode: setMode, nid: nid, world: world, modelsG: modelsG, buildPath: buildPath, cam: cam, applyCam: applyCam, camera: camera, renderer: renderer, handlesG: handlesG, grid: grid, checkG: checkG, exportGLB: exportGLB, exportDXF: exportDXF, exportBOM: exportBOM, buildBOM: buildBOM, collectStats: collectStats, exportPNG: exportPNG, applyState: applyState, applyUI: applyUI, serialize: serialize, uiState: uiState, switchTab: switchTab, checkConnections: checkConnections, doUndo: doUndo, doRedo: doRedo, bgG: bgG, showProps: showProps, setSel: setSel, placeValve: placeValve, placeFlange: placeFlange, pushUndo: pushUndo, demo: demo, demoScene: demoScene, demoOld: demoOld, pick: pick, pickLoose: pickLoose, importModelFile: fbxImportFile, addModel: fbxAddModel, restoreModels: fbxRestoreModels, focusModel: fbxFocus, deleteModel: fbxDelete, reloadModelTex: fbxReloadTex, addTexFiles: fbxAddTexFiles, PROJ: PROJ, projList: projRead, projEnsure: projEnsure, projSwitch: projSwitch, projCreate: projCreate, projDuplicate: projDuplicate, projRename: projRename, projDelete: projDelete, projSaveCurrent: projSaveCurrent, projRead: projRead, projWrite: projWrite, projExport: projExport, projImport: projImport, publishStation: publishStation, pickPubDir: pickPubDir, renderPubUI: renderPubUI, makePreview: makeScenePreview, pubSetDir: function (h, perm) { setPubDirState(h, perm || 'granted'); }, pubState: function () { return { dir: PUB_DIR ? PUB_DIR.name : '', perm: PUB_DIR_PERM }; }, renderProjUI: renderProjUI, valveMesh: valveMesh, valveThumb: valveThumb, applyWorldUV: applyWorldUV, worldUVGeo: worldUVGeo, UV_TILE: UV_TILE, UV_TEX: UV_TEX, MAT: MAT, valveBodyRadius: valveBodyRadius, ladderMesh: ladderMesh };
+  /* ---------------- 受保护的 GPU 资源释放入口（V-02） ----------------
+     幂等：重复调用返回 false。只释放渲染器与后期/环境 RT；调用方负责页面生命周期（pagehide / 宿主销毁）。
+     编辑器正常刷新与截图导出（exportPNG 同步 render→toDataURL）不经过这里，不受影响。 */
+  var pfDisposed = false;
+  function pfDispose() {
+    if (pfDisposed) return false;
+    pfDisposed = true;
+    try { loopStop(); } catch (e0) {}
+    try { cancelCamAnim(); } catch (e1) {}
+    function dropRT(rt) { if (rt && typeof rt.dispose === 'function') { try { rt.dispose(); } catch (e) {} } }
+    try {
+      dropRT(post.rtScene); dropRT(post.rtBright); dropRT(post.rtA); dropRT(post.rtB); dropRT(post.rtFX); dropRT(post.rtSSR);
+      dropRT(ao.rtScene); dropRT(ao.rtNormal); dropRT(ao.rtAO); dropRT(ao.rtBlur); dropRT(ao.rtBlurB); dropRT(ao.rtFull);
+      dropRT(ssr.rtMask); dropRT(typeof warmRT !== 'undefined' ? warmRT : null);
+      dropRT(envRT); dropRT(envPM); if (envPMGen && envPMGen.dispose) { try { envPMGen.dispose(); } catch (e) {} }
+    } catch (e2) {}
+    try { renderer.dispose(); } catch (e3) {}
+    return true;
+  }
+  PF.dispose = pfDispose;
+  // 页面卸载（宿主销毁 webview / 导航离开）时释放一次；pagehide 不触发于普通编辑与截图导出
+  try { window.addEventListener('pagehide', function () { try { pfDispose(); } catch (ePD) {} }); } catch (ePH) {}
   boot();
 
   /* ---------------- 统一相机缓动引擎：缩放 / 视角切换 / 旋转惯性共用 ---------------- */
@@ -14875,6 +15030,7 @@
   }
   function pfHoloStart(short, skipCompile) {
     if (!VIEWER) return;
+    try { loopSchedule(); } catch (e0) {}   // 全息生成依赖主循环逐帧推进：启动前确保 rAF 已恢复（暂停态由 loopPausedNow 拦截）
     pfHoloStop(true);
     var __h0 = performance.now(), __hPrep = 0, __hLut = 0, __hCompile = 0, __hSrcs = 0;
     // 首次生成用完整时长（自下而上慢慢打印）；切站转场用缩短版（约 1.6s，与相机推进同步）
@@ -15541,6 +15697,7 @@
     });
   }
   function pfShowStationPreview(id, cfg) {
+    try { loopSchedule(); } catch (e0) {}   // 点云淡入/浮动依赖主循环：先确保 rAF 已恢复
     // 该站的点云已经在显示：直接复用（重建会重置淡入进度、镜头与 token）
     if (window.__pfPreviewShownFor === id && pfPreview.pts && pfPreview.target > 0) return Promise.resolve(true);
     pfClearPreview();
@@ -16079,6 +16236,7 @@
   /* 可逆主题切换：默认浅色（对齐编辑器）。控制台调 __pfTheme('dark') 可切回 UE5 冷暗电影风
      （深色背景/雾 + 冷暗布光 + 轮廓光 + 降饱和漆面 + 后处理）；__pfTheme('light') 切回。 */
   window.__pfTheme = function (mode) {
+    try { loopSchedule(); } catch (eL) {}   // 主题切换需立即出图：确保主循环在跑（暂停/隐藏在 loopPausedNow 拦截）
     /* === REAL-DAY === 展示端写实自然光：复用白昼全套天空/阴影/PBR/IBL，仅把日光压成低角度傍晚，
        保留真实材质与自然阴影，整体亮度收敛以融入深蓝大屏 UI（不是科幻发光风）。 */
     if (mode === 'real') {
@@ -16267,16 +16425,29 @@
       if (window.__pfCache) delete window.__pfCache[id];
       try { pfReply({ type: 'pf-station-cached', id: id, ok: false, failed: true, why: why || '' }); } catch (e) {}
     }
+    // 丢弃未入缓存的临时站场组（切站中断 / 取消 / 残缺缓存重建）：统一走资源归属释放，
+    // 不再只 scene.remove —— 否则新建组里的几何、自建材质与贴图（文字贴片 / 铭牌 / 手柄线框）全部留在 GPU
+    function discardBuildGroups(g) {
+      if (!g) return;
+      [g.w, g.m].forEach(function (root) {
+        if (!root) return;
+        try { disposeOwnedTree(root); } catch (e) {}
+        try { scene.remove(root); } catch (e2) {}
+      });
+    }
     function disposeStationCache(c) {
       if (!c) return;
       try {
         (c.snap && c.snap.models || []).forEach(function (md) { try { fbxDisposeGroup(md); } catch (e) {} });
       } catch (eM) {}
+      // c.w / c.m：几何 + 自建材质/贴图统一走归属释放；共享材质（MAT.* / LMAT / 标线缓存）保留
       [c.w, c.m].forEach(function (root) {
         if (!root) return;
-        root.traverse(function (o) { if (o.isMesh && o.geometry) { try { o.geometry.dispose(); } catch (e) {} } });
+        try { disposeOwnedTree(root); } catch (e1) {}
         try { scene.remove(root); } catch (e2) {}
+        try { if (root.clear) root.clear(); } catch (e3) {}
       });
+      c.w = null; c.m = null;   // 清空引用：后续误用会显式报错而不是悄悄操作已释放的组
     }
     function evictCacheIfNeeded(keepId) {
       while (Object.keys(stationCache).length > PF_CACHE_BUDGET || cacheBytesUsed() > PF_CACHE_BYTES) {
@@ -16448,7 +16619,7 @@
       };
       // 预热期间把太阳阴影贴图临时缩到 256²：每个批次渲染都会走一遍阴影深度通道（顺带编译深度材质变体），
       // 若沿用 4096² 每批都要重光栅化整张阴影图（实测单批峰值 1.2s）；缩图后深度通道几乎零成本，
-      // 预热结束恢复 4096²，切到实体显示时按原规格重新生成一次。
+      // 预热结束按当前画质档恢复原规格，切到实体显示时按原规格重新生成一次。
       var shSaved = null;
       try {
         if (typeof sun !== 'undefined' && sun && sun.shadow && sun.shadow.mapSize.x > 256) {
@@ -16461,7 +16632,9 @@
         if (!shSaved) return;
         try {
           if (sun.shadow.map) { sun.shadow.map.dispose(); sun.shadow.map = null; }
-          sun.shadow.mapSize.set(shSaved.w, shSaved.h);
+          // 预热期间档位若被切换（__pfSetQuality / adaptQuality），按新档位尺寸恢复而不是旧值
+          var want = (typeof qShadowSize === 'number' && qShadowSize >= 256) ? qShadowSize : shSaved.w;
+          sun.shadow.mapSize.set(want, want);
         } catch (eRS) {}
         shSaved = null;
       };
@@ -16908,7 +17081,7 @@
           .then(function (loaded) {
             if (loaded === 'abort') {
               // 预热被切站/恢复打断：丢弃新建组并恢复当前站引用与 ST（Worker 解码结果保留，切站可直接复用）
-              scene.remove(g.w); scene.remove(g.m);
+              discardBuildGroups(g);
               restoreCur();
               preloadState[id] = '';
               try { applyBG(); } catch (e) {}
@@ -16917,7 +17090,7 @@
             if (!loaded) {
               // 让出事件循环后再构建演示场景：若此时用户已点击切站，直接放弃本步预热
               return new Promise(function (res) { if (window.__pfNextPaint) window.__pfNextPaint(res); else setTimeout(res, 0); }).then(function () {
-                if (abort()) { scene.remove(g.w); scene.remove(g.m); restoreCur(); preloadState[id] = ''; try { applyBG(); } catch (e) {} return; }
+                if (abort()) { discardBuildGroups(g); restoreCur(); preloadState[id] = ''; try { applyBG(); } catch (e) {} return; }
                 buildStationDemo(id, cfg.model);
                 return finish(loaded);
               });
@@ -17013,8 +17186,8 @@
       if (!previewActiveForId) { try { pvP = pfShowStationPreview(id, cfg.model); } catch (ePv1) {} }
       var g = beginBuildGroups();
       var discardGroups = function () {
-        // 过期/中断结果：丢弃新建的组，恢复当前站引用
-        scene.remove(g.w); scene.remove(g.m);
+        // 过期/中断结果：丢弃新建的组（连同几何/自建材质/贴图一并释放），恢复当前站引用
+        discardBuildGroups(g);
         var cur = stationCache[window.__pfCurrentStation];
         if (cur) {
           world = cur.w; modelsG = cur.m;
@@ -17063,7 +17236,7 @@
                 // 预热期间用户又切去别的站：丢弃本次结果（解码后的资源仍在 window 缓存，下次切回可复用）
                 delete stationCache[id];
                 if (window.__pfPendingStation === id) window.__pfPendingStation = '';
-                try { scene.remove(g.w); scene.remove(g.m); } catch (eRm) {}
+                try { discardBuildGroups(g); } catch (eRm) {}
                 if (prev && stationCache[prev.id] === prev) {
                   world = prev.w; modelsG = prev.m; prev.w.visible = false; prev.m.visible = false;
                   window.__pfCurrentStation = prevId || null;
@@ -17108,6 +17281,7 @@
     function switchStation(id) {
       var cfg = window.GAS_DATA && window.GAS_DATA.get(id);
       if (!cfg || !cfg.model) return;
+      try { loopSchedule(); } catch (e0) {}   // 切站/点云/全息都依赖主循环：进站前确保 rAF 已恢复
       var seq = ++stationSeq;
       var t0 = performance.now();
       window.__pfPendingStation = id;   // 目标站排队/构建中：上层重复的 resume(id) 不会把它当成"切到了别的站"而清掉正在显示的点云
@@ -17146,8 +17320,14 @@
       if (!d || typeof d.type !== 'string' || d.type.indexOf('pf-') !== 0) return;
       if (d.type === 'pf-viewer-theme') { try { __pfTheme(['light','dark','real','deepday'].indexOf(d.mode) >= 0 ? d.mode : 'light'); } catch (err) {} return; }
       if (d.type === 'pf-viewer-hud') { document.body.classList.toggle('hud-min', !d.on); return; }
-      // 暂停渲染时一并停掉自动旋转/缓动：它们走独立定时器与 rAF，不受主循环的暂停判断约束
-      if (d.type === 'pf-viewer-pause') { viewerPaused = true; try { PF.cancelCamAnim(); } catch (eP) {} schedulePreload(600); return; }
+      // 暂停渲染时一并停掉自动旋转/缓动与主循环 rAF：它们走独立定时器与 rAF，不受主循环的暂停判断约束
+      if (d.type === 'pf-viewer-pause') {
+        viewerPaused = true;
+        try { PF.cancelCamAnim(); } catch (eP) {}
+        try { if (loopPausedNow()) loopStop(); } catch (eP2) {}
+        schedulePreload(600);
+        return;
+      }
       // 宿主详情页布局变化：右侧面板宽度 / 底部按钮占位，右下角视角工具条按安全区让开
       if (d.type === 'pf-viewer-inset') {
         var rt = document.documentElement.style;
@@ -17157,6 +17337,7 @@
       }
       if (d.type === 'pf-viewer-resume') {
         viewerPaused = false;
+        try { loopSchedule(); } catch (eRS) {}   // 暂停时 rAF 已停：恢复渲染必须显式重新调度
         // 若目标站正在后台构建：保留其构建 Promise（不取消 gen），只停掉后续排队，复用构建结果
         var keepActive = !!(d.id && preloadActive && preloadActive.id === d.id && !preloadActive.done);
         if (keepActive) { clearTimeout(preloadTimer); preloadTimer = 0; }

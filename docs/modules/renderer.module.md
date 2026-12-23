@@ -110,14 +110,47 @@ node -e "const fs=require('fs'),c=require('crypto');const m=fs.readFileSync('ind
 - 样式：`.modal-kv b { word-break: break-all; }`、`.modal-kv .kv-wide { grid-column: span 2; }`（数据目录/日志目录/资源包状态跨 2 列）、`.modal-kv b.kv-path { font-size: 11.5px; line-height: 1.5; }`；实测 1600×900 下弹窗 590×612，`.modal-content` 横向溢出 0。
 - 自检（2026-12-23，无头 Edge + CDP，注入假 `window.dt.app`）：截断 500/2000 生效；同内容立即重发去重（1 条），2.2 s 后可再报（2 条）；`unhandledrejection` 上报；40 条洪泛封顶 20 条；`onRecovered({attempts:2})` → toast「检测到界面异常退出，已自动恢复（第 2 次）」（仅 1 条 toast）；`info()` 成功场景 6 字段及标题正确、缺包文案正确、缺包清空后显示「6 站齐全」；`info()` reject → 6 字段均为「读取失败」。
 
-## R-04 可读性（本轮处理结论）
+## R-04 可读性（字号下限 · 2026-12-23 本轮落地）
 
-**结论：本轮跳过 `css/app.css` 既有字号修改，只做关于面板新增内容的换行与路径字号（`.kv-path` 11.5px），原因与候选清单如下，待 UI 验收（smoke/ui + 1920×1080 与 4K 125% 截图）后另行小步修改。**
+**规则（写死在 `css/app.css` 顶部注释，改字号前先读）：业务正文 / 标签 / 按钮 / 列表 / 表头 / 图表轴 / 图例 / 时间戳 一律 ≥12px；关键读数 `.ov-ring-in b` 27px、`.bd-num b` 16px、`.bl-val` 16px、`.k-val` 22px、`.prop-head b` 16px ≥16px；圆点 / 条纹 / 图标等纯装饰不设字号。改字号必须同步核对固定高度容器（`.st-item` / `.tree-group-head` / `.dock-head` / `.bl-row` / `.grid-table td` / `.info-row` 等）的行高与容器高度。**
 
-- 跳过依据：R-04 要求「以 smoke/ui 验证不失衡为准」；本轮 Electron/UI 验收由主理人统一执行，本岗不得运行 `npm run verify/smoke/detail/verify_display`，无法目视确认大屏排版，按任务书「无法目视确认就跳过并在文档记录，不要盲改影响大屏排版的标签字号」执行。
-- 已量测的现状（`css/app.css` 中 `< 12px` 的业务文本/读数，装饰角标不在列）：侧栏站名副行 `.st-main em` 9.5px、站场号 `.st-idx` 10.5px、状态表 `.st-meta span` 10px / `em` 9.5px、分组头 `.tree-group-head` 10.5px、图表轴 `.wk-yaxis`/`.wk-xaxis span` 10px、`#cmpSvg .c-axis` 9.5px、图例 `.wk-legend`/`.cmp-legend` 10/10.5px、条带 `.bar-unit` 10px / `.bl-name` 11px、表格 `.grid-table` 11.5px、事件流 `.feed-row time` 10px / `em` 10.5px、占位面板 `.ov-sub`/`.prop-head span` 10.5px / `.pgrid .pr` 11px、关于面板 `.modal-kv span` 10.5px / `.modal-sec li` 11.5px / `.modal-note` 11px、菜单 `.menu-label` 10px / `.menu-item kbd` 10px。
-- 风险约束：`.st-item` 行高固定 30px（`12px` 主行 + `9.5px` 副行），直接抬到正文 ≥12px 会撑高列表行并挤压 1080p 侧栏可见条数；`.ov-ring-in b` 27px 等大屏读数按需单独评估（不属 <12px 范围）。
-- 建议下一小步（需 UI 验收）：先改非固定行高容器（`.modal-sec li` 11.5→12、`.modal-kv span` 10.5→11.5 或 12、`.grid-table` 11.5→12、`.feed-row .fr-main p` 11.5→12），其余处于固定高度容器内的字号与 `station-data.js` 预警样例题另开工单。
+口径说明：`docs/优化计划_2026-12-23.md` R-04 行原写「正文≥12、读数≥16、标签≥14」，本轮按主理人任务书落「正文/标签/按钮/列表/表头/轴/图例/时间戳 ≥12、关键读数 ≥16」；**标签未整体抬到 14px**，因 34px 窗头、28px 菜单项、30px 站场行、31px 表格行内嵌 14px 标签会直接改变 1600×900 / 1920×1080 面板可容纳条数，属布局结构调整，留作后续可选项。上一轮「跳过本项」的结论已被本轮取代（当时未做目视验收；本轮改为无头 Edge + CDP 量测+截图后落地）。
+
+### 改动清单（`css/app.css`；`<12px` 声明 70 处 → 0 处）
+
+| 区段 | 选择器 before → after |
+|---|---|
+| 菜单 | `.menu-label` 10→12；`.menu-item kbd` 10→12；`#menubar` 宽 `620px`→`min(700px, calc(100vw - 24px))`（基线实测「视角复位（全览）」+`Home` 已 `scrollWidth 96 > clientWidth 86` 截断，加宽后 0 项截断） |
+| 面板头 / 筛选 / 搜索 | `.dock-sub` 10→12；`#sideFilter button` 11→12；`#sideFilter button em` 10→12；`.dock-search input` 11→12 |
+| 站场列表 | `.tree-group-head` 10.5→12（+`line-height:1.2`，高度保持 20px）；`.chev` 9→12（宽 10→12）；`.cnt` 10→12；`.st-idx` 10.5→12；`.st-main b` +`line-height:1.2`；`.st-main em` 9.5→12（`line-height 1.25→1.2`）；`.st-meta` `line-height 1.25→1.2`；`.st-meta span` 10→12；`.st-meta em` 9.5→12（`.st-item` 行高保持 30px） |
+| 管段压力条 | `.bar-unit` 10→12；`.bl-name` 11→12（+`line-height:1.2`）；`.bl-val` 13→**16**（+`line-height:1.2`）；`.bl-row` 列 `86px/40px`→`112px/44px`、行高 15→24px（最长站间名「渡口河—南坝联络线」不再省略） |
+| 近 7 日输量 | `.wk-legend` 10→12；`.wk-yaxis` 10→12；`.wk-xaxis span` 10→12（+`line-height:1.2`）；`.week-chart` 高 108→118px；`.wk-plot` 行 `18px`→`20px`；`.wk-xaxis` padding `4px…`→`3px…` |
+| 管网运行 | `.run-badge em` 9.5→12（≤1320 兜底 9→12，徽章 48→54px）；`.ov-ring-in span` 11→12 |
+| 输量对比 | `.cmp-legend` 10.5→12；`#cmpSvg .c-axis` 9.5→12 |
+| 巡检表 | `.grid-table` / `th` 11.5→12；`td.mono` 11→12（列宽 52/64/46 未动，实测表头不换行/不截断） |
+| 兼容层（`.insp-legacy`，界面隐藏） | `.ov-sub` 10.5→12；`.pgrid .pr` 11→12（高 24→26）；`.pgrid .pr b` 10.5→12；`.prop-head span` 10.5→12；`.feed-row .fr-main p` 11.5→12、`em` 10.5→12、`time` 10→12；`.sec-title .lg` 10.5→12 |
+| 状态栏（大屏隐藏） | `#statusbar` 10.5→12；`.sb-item.mono` 10→12 |
+| 详情 / 流程 / 三维舞台 | `.fl-sub` 10→12；`.fl-unit` 9.5→12；`.flow-note` 10.5→12；`.eq-row span` 10.5→12；`.stage-tag` 9→12；`.stage-coord` 10.5→12；加载层 `.sk-hud-title span` 9.5→12、`.sk-hud-r` 11→12、`.sk-hud-r em` 9→12、`.sk-steps` 10.5→12 |
+| 详情运行监视 | `.k-label` 10.5→12；`.k-delta` 9.5→12；`.k-val em` 10→12；`.trend-axis` 9.5→12；`.alarm-row p` 11.5→12、`time` 10→12；`.info-row` 11→12；`.info-row b` 10.5→12 |
+| 通讯链路对话框 | `.dialog-title em` 9→12；`.dc-sec-head span` 11→12；`.seg button` 11.5→12；`.field label` 10.5→12；`.link-state` 11→12；`.log-row` 11→12、`time` 10→12；`.log-empty` 11→12；`.btn.sm` 11.5→12 |
+| 关于面板 | `.modal-kv span` 10.5→12；`.modal-kv b.kv-path` 11.5→12；`.modal-sec li/p` 11.5→12；`.modal-sec code` 10.5→12；`.modal-note` 11→12 |
+| 提示条 | `.toast` 11.5→12 |
+| 未改（本就达标） | `body` 12.5、`.dock-title` 15、`.sec-title` 12、`.prop-head b` 16、`.bd-num b` 16、`.ov-ring-in b` 27、`.k-val` 22、`font:` 简写 14/20/12 |
+
+### 布局补偿与验收量测（无头 Edge + CDP；1600×900 / 1920×1080，附加 1280×720）
+
+- **字号审计**：遍历全页叶文本（含 SVG `<text>`、隐藏的 `.insp-legacy`、菜单、对话框、详情页）取 `getComputedStyle().fontSize`：**<12px 命中 0 处**（改动前 140 处）。
+- **裁切审计**：叶文本 `Range.getClientRects()` 对比最近裁剪祖先（`overflow:hidden|clip` 记裁切；`auto|scroll` 记横向溢出）：1600×900 与 1920×1080 的 概览 / 面板内容（临时解除「布局确认模式」`visibility:hidden` 目检，探针内联 style，不改仓库）/ 菜单 / 关于面板 / 链路对话框 / 详情页 **裁切 0、横向溢出 0**。
+- **关键容器（before → after，1600×900）**：`#stationList` 169/223 → **169/223**（本就 `overflow-y:auto` 滚动）；1920×1080 `#stationList` 223/223 → **223/223**（6 站仍一屏可见，未引入滚动）；`.bar-list` 112→157（面板内容 34+23.4+157=214.4 < 258.1 不裁切）；`.week-chart` 108→118（34+118=152 < 258.1）；`.tbl-wrap` 200→204.3；`.menu-item` 28px 不变、`#menubar` 620×264 → 700×269.8；关于面板 `.modal-box` 612.1→630.3（< `max-height:84vh`=756）、`.modal-content` 无纵向滚动；链路对话框 392.6→399.1（< 86vh=774）；详情两侧 `.dock-body` 为 `overflow-y:auto` 滚动区（左 571 / 右 670 内容不变性增长，仍可滚动）；`.skel-hud` 1600 宽下 815.6/828（标题 347.4 + 右侧 179 无重叠）。
+- **1280×720（附加，非验收矩阵）**：`@media (max-width:1320px)` 内加 `.bar-list{gap:4px;padding:4px 12px 6px}`、`.bl-row{height:22px}` 后左侧第二面板 193.4 < 202 不溢出；该尺寸下 `.run-viz`（固定 226px）与 5 行巡检表超出 202px 面板属**既有结构问题**（基线即如此），本轮未动。
+- 截图（`os.tmpdir()/r04_baseline|r04_after/`，已逐张目检）：`1600x900_01_overview`、`_02_side`、`_03_inspector`、`_04_menubar`、`_05_about`、`_06_link`、`_07_detail`、`_11_side_revealed`、`_12_inspector_revealed`、`_13_dtleft_revealed`、`_14_dtright_revealed` 及 1920×1080 / 1280×720 同名组。
+
+### 未做 / 边界
+
+- `css/viewer.css` 12 处 `backdrop-filter` 本轮未动：本轮范围只到 `css/app.css`；查看器样式属 MOD-VIEWER（viewer 正在做 V-02/V-03），改它需同步渲染预算与查看器截图基线，另开工单。
+- `index.html` 内联启动样式 `<style>` 仍有 3 处 <12px（`.boot-loading` 11px、`.boot-err`/`.boot-retry` 11.5px）：`index.html` 本轮不可改，且该处 CSS 与 CSP 内联口径耦合，留待单独工单。
+- `station-data.js` 预警态样例属数据口径（后端），本轮未动。
+- 本岗未运行 `npm run verify` / `smoke` / `detail` / `verify_display`（Electron 单实例锁，由主理人统一跑）；`node tools/check_static.mjs` PASS（12 JS + 6 路径）。
 
 ## 决策记录（ADR 摘要）
 
@@ -130,3 +163,4 @@ node -e "const fs=require('fs'),c=require('crypto');const m=fs.readFileSync('ind
 | 日期 | 变更 | 负责人 |
 |---|---|---|
 | 2026-12-23 | 建立本模块文档。`js/comm.js` 状态机健壮性（连接代次、Promise 兜底结算、ws 错误锁定、旧 socket 隔离、ws 指数退避重连、`unsolicited→data`、默认配置补齐）；`js/app.js` 渲染进程错误上报/恢复提示/关于面板运行时字段；`index.html` CSP 与关于面板新增 6 字段；`css/app.css` 关于面板换行与跨列；`comm.js` 纯逻辑自检 41/41、无头 Edge 实测 CSP/启动/关于面板通过（Electron 实跑待主理人验收） | frontend |
+| 2026-12-23 | R-04 可读性：`css/app.css` 70 处 <12px 字号归零（正文/标签/按钮/列表/表头/图表轴/图例/时间戳 ≥12px；关键读数 `.bl-val` 13→16、`.ov-ring-in b` 27、`.bd-num b` 16、`.prop-head b` 16、`.k-val` 22），顶部写明字号下限规则；布局补偿（`.st-item` 30px 与 `.tree-group-head` 20px 保持不变、`.bl-row` 15→24 + 列 86/40→112/44、`.week-chart` 108→118、`#menubar` 620→`min(700px, 100vw-24px)`、`.pgrid .pr` 24→26、≤1320 窄屏条带压缩）；无头 Edge+CDP 量测 1600×900 / 1920×1080（附加 1280×720）：<12px 命中 0、裁切 0、横向溢出 0、`#stationList` 滚动行为不变；`css/viewer.css`（12 处 backdrop-filter）与 `index.html` 内联启动样式 3 处 <12px 未动（范围外） | renderer |

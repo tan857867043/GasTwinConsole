@@ -1,0 +1,158 @@
+# MOD-VIEWER 三维查看器/编辑器 — 模块文档
+
+> 项目唯一项目级文档：《项目总纲》`项目总纲.md`（模块索引 / IPC 契约 / 变更记录）。本文件只记 MOD-VIEWER 的细节与契约。
+
+## 职责
+
+`管道程序化建模工具.html` + `viewer/pf-app.js`：管道/设备/阀门的程序化三维建模与编辑（Canvas 交互不在此页，编辑器为 Three.js 场景）以及展示端只读查看器（`?viewer=1`）。
+
+- 负责：Three.js 场景与渲染管线（白昼天空/日光阴影/PBR/IBL/后处理链）、程序化站场构建与全息生成转场、站场缓存与后台预热、自适应画质与降级矩阵、资源归属与释放、编辑态项目/模型库/发布、只读查看器（`VIEWER=true`）的切站/暂停/主题/相机控制。
+- **不负责**：宿主展示端（`index.html`/`js/*`/`css/*`，属 MOD-RENDERER）、桌面主进程与 preload（`desktop/*`，属 MOD-DESKTOP）、构建与验收脚本（`tools/*` 主体，属 MOD-BUILD）、`station-data.js` 数据口径、几何算法/格式解析（后端边界）。
+
+## 入口与脚本加载顺序
+
+`管道程序化建模工具.html`（`<body>` 首行内联脚本检测 `?viewer=1` → 给 `body` 加 `.viewer` 类；`pf-app.js` 以 `document.body.classList.contains('viewer')` 得出 `VIEWER`）按以下顺序加载全局脚本（无构建层）：
+
+1. `viewer/three.min.js`（r149 全局 `THREE`）
+2. `viewer/pako.js`、`viewer/utif.js`（资源包 gzip / TGA 贴图）
+3. `viewer/fbx-loader.js`（FBX 解析）
+4. `viewer/sky.js`（Preetham 天空）
+5. `viewer/pf-app.js`（主程序，单一 IIFE；编辑器与查看器共用）
+6. `viewer/ui-v1.js`、`ui-v2.js`、`ui-v3.js`（界面增强）
+7. `viewer/shot-mode.js`、`viewer/audit-mode.js`（截图/审计模式）
+
+运行时唯一全局对象 `window.PF`（编辑器 + 查看器共用），诊断钩子为 `window.__pf*`（见下节）。展示端以 `<iframe id="modelFrame">`（浏览器）或 `<webview id="modelFrame">`（Electron，`viewer-preload.js`）加载 `管道程序化建模工具.html?...&viewer=1`。
+
+## 与宿主消息契约（`pf-*`）
+
+宿主 → 查看器（`postMessage`；桌面端经 `viewer-preload.js` 把 `pf-viewer-command` 派发为 guest `window` message）：
+
+| 消息 | 载荷 | 行为 |
+|---|---|---|
+| `pf-viewer-resume` | `{id?}` | 结束暂停并**恢复主循环 rAF**；带 `id` 时表示进站意向（目标不是当前/排队站则先隐藏上一站并停全息/点云） |
+| `pf-viewer-pause` | 无 | 暂停渲染 + 取消相机动画 + **停主循环 rAF**（`pfHolo.on` 时按设计不暂停）；触发后台预热排队 |
+| `pf-viewer-theme` | `{mode: 'light'\|'dark'\|'real'\|'deepday'}` | 主题切换（宿主白昼用 `deepday`），并确保持主循环在跑 |
+| `pf-viewer-hud` | `{on}` | 收/展查看器自带 HUD |
+| `pf-viewer-inset` | `{right, bottom}` | 右侧面板/底部按钮安全区（CSS 变量） |
+| `pf-viewer-resize` | 无 | 重新量测视口并 `resize()`（内部走 `applyQuality`） |
+| `pf-switch-station` | `{id}` | 切站（缓存命中则 `showCached`，否则构建 → 分片预热 → 全息生成 → 入缓存） |
+
+查看器 → 宿主（浏览器走 `parent.postMessage`；桌面端走 `window.__viewerBridge.post`）：
+
+| 消息 | 载荷 | 语义 |
+|---|---|---|
+| `pf-viewer-ready` | 无 | 引擎初始化完成，可接收切站/主题指令 |
+| `pf-viewer-error` | `{code, message, fatal?, recoverable?}` | 致命失败（`WEBGL_INIT_FAIL` 等）或上下文丢失（`WEBGL_CONTEXT_LOST`，可恢复） |
+| `pf-viewer-restored` | 无 | WebGL 上下文恢复 |
+| `pf-viewer-switched` | `{id, cached?}` | 目标站场景已切换（宿主据此推进相机/收加载层） |
+| `pf-holo-done` | `{id}` | 两段式全息生成/实体化结束 |
+| `pf-station-cached` | `{id, ok?, failed?, evicted?, why?}` | 站场进入缓存 / 预热失败 / 被淘汰 |
+| `pf-key` | `{key}` | 查看器内按键转发给宿主 |
+
+## 资源归属与释放规则（V-02 · ADR-VIEWER-001）
+
+站场组（`world`/`modelsG` 及其缓存副本）里混着两类资源，释放按归属区分：
+
+- **共享资源（绝不 dispose）**：共享材质 `MAT.*`、`LMAT`、`markMatCache`/`markTexCache`、地面与手柄常驻贴图、`AXIS_TAG` 共享 Sprite 材质、天空/网格/背景等场景常驻对象。
+- **自建资源（`userData.ownMaterial === true`）**：文字贴片 Sprite、设备/盲板铭牌、标牌、手柄线框与透明命中盒等；其材质贴图（`map/alphaMap/normalMap/...`，不含 `envMap`）随材质一起自建。
+
+统一入口 `disposeOwnedTree(root)`（`pf-app.js`，重建段）：
+
+1. 遍历 `Mesh / Line / Points / Sprite`；几何一律 `geometry.dispose()`（**跳过 Sprite 几何**：three r149 中 `Sprite` 共用模块级单例 `_geometry`，释放会波及全场景 Sprite）；
+2. 仅 `userData.ownMaterial` 的材质参与释放；材质可为数组；按对象 `Set` 去重（同一自建材质可能挂多个网格，如 `rp1/rp2` 共用盲板标牌材质）；
+3. 每个自建材质按 `PF_TEX_SLOTS` 释放实际存在的贴图槽（去重；`WHITE_TEX`/`BLACK_TEX`/`pfWhite1`/`pfRoughTex`/`groundTex`/`markTexCache` 等共享常量跳过；**不动 `envMap`**）；
+4. 最后 `material.dispose()`。
+
+调用点与语义：
+
+| 位置 | 规则 |
+|---|---|
+| `clearGroup(g)` | 清空并释放子对象（统一走 `disposeOwnedTree`；修复原先漏 `Points`/数组材质/其余贴图槽） |
+| `removeWorldSel(type, id)` | 增量重建移除构件，同样走 `disposeOwnedTree`（原先只释放几何） |
+| `disposeStationCache(c)` | `fbxDisposeGroup`（`snap.models` 的 FBX 贴图/材质/几何）→ `c.w`/`c.m` 走 `disposeOwnedTree` → `scene.remove` → `root.clear()` → `c.w = c.m = null`；共享材质保留（避免黑模） |
+| `discardBuildGroups(g)` | 切站中断（`discardGroups`）、后台预热作废、构建期间被新切站打断等"丢弃新建组"路径统一走它：释放 + `scene.remove` |
+| `PF.dispose()` / `pagehide` | 幂等（二次调用返回 `false`）：停主循环/相机动画 → 释放后期/AO/SSR/环境反射/预热 RT → `renderer.dispose()`；编辑器刷新与截图导出（`exportPNG` 同步 `render → toDataURL`）不经过这里 |
+
+## 画质降级矩阵（V-03 · ADR-VIEWER-002）
+
+档位 `qLevel`（2 高 / 1 中 / 0 低）由自适应 `adaptQuality` 驱动（仅 `VIEWER`；帧间隔均值 >21ms 降档、<18ms 升档，进站/全息/点云等待期间不采样）。`applyQuality()` 管像素比 / AO / 阴影贴图尺寸；`postRender()` 管 SSR / Bloom / FXAA 的 **pass 门控**（不改写用户/主题的 `post.bloomOn`、`ssr.enabled`，升档自动恢复原路径）。
+
+| 档位 | dpr（上限） | AO | SSR | Bloom | FXAA | 阴影贴图 |
+|---|---|---|---|---|---|---|
+| 高 2 | `min(2, devicePixelRatio)` | 按 `ao.want` | 开（`qLevel>1`） | 开 | 开 | 4096² |
+| 中 1 | `min(1.25, devicePixelRatio)` | 开 | 关 | 开 | 开 | 2048² |
+| 低 0 | `min(0.8, devicePixelRatio)` | 关（`ao.perfOk=false`） | 关 | 关（跳过 5 个全屏 pass，`tBloom` 接 1×1 黑贴图） | 关（跳过 `rtFX`，`matFinal` 直出屏幕） | 1024² |
+
+- **阴影分档**：`setShadowQuality(size)` 改 `sun.shadow.mapSize` 前必须 `shadow.map.dispose(); shadow.map = null`（three 在 `shadow.map` 非空时直接复用旧贴图）。预热期临时缩到 256² 的恢复逻辑改为按当前 `qShadowSize` 恢复（预热期间档位被切换也正确）。任何档位都不关 `renderer.shadowMap.enabled`（关掉后已编译材质不会重编译，阴影回不来）。
+- **已接受折中**：`post.rtScene` / `ao.rtScene` 的 MSAA 4x 在创建时固定（`postInit`/`aoInit`），运行期降档不重建 RT，避免切换抖动与 RT 资源反复重分配；降档收益来自像素比与 pass 裁剪。
+- **停 rAF**：主循环改为 `loopSchedule/loopStop`（`loopPausedNow` 判定 `document.hidden` 或 `VIEWER && viewerPaused && !pfHolo.on`）。暂停时 `cancelAnimationFrame` 不空转、清 `qLast/qFrames/qTime`；恢复时机：`pf-viewer-resume`、`visibilitychange` 变可见、`__pfNextPaint`、`__pfTheme`、`__pfSetQuality`/`applyQuality`、`switchStation`、`pfShowStationPreview`、`pfHoloStart`。
+- **环境反射节流**：`loop` 内观察中心移动触发重拍的最短间隔从 800ms 提到 **2000ms**（`cam.target` 移动 > 7m 才标记脏）；`envMarkDirty()` / `envCaptureNow(true)`（主题/站点变化）保持即时。
+
+## 诊断钩子（`window.__pf*`）
+
+| 钩子 | 说明 |
+|---|---|
+| `__pfQualityInfo()` | 可 JSON 序列化：`{level, auto, dpr, ao, ssr, bloom, fxaa, shadow, post, running, paused, holo}`；`ssr/bloom/fxaa` 是"当前档位下实际是否生效"（后处理链关闭时为 `false`），`shadow` 为 `sun.shadow.mapSize.x` |
+| `__pfSetQuality(lvl)` | `0/1/2` 手动锁定档位（`auto=false`，自适应不再改档并立即应用）；`'auto'` 恢复自适应；返回 `__pfQualityInfo()` |
+| `__pfNextPaint(cb)` | 让出一帧再回调（先 `loopSchedule()` 确保有帧可画，rAF 后宏任务；80ms 超时兜底） |
+| `__pfSetPost` / `__pfPostDbg` / `__pfSetBloom` / `__pfSetSSR` / `__pfSSRDebug` / `__pfSetSSRStrength` | 既有后处理与 SSR 开关/诊断（保持兼容，语义不变） |
+| `__pfSetAO` / `__pfAOTune` / `__pfAODbg` / `__pfAODebug` / `__pfSetAOStrength` | 既有 AO 开关/调参/诊断 |
+| `__pfEnvRefresh` | 立即重拍环境反射 |
+| `__pfTheme(mode)` | 主题切换（`light/dark/real/deepday`） |
+| `PF.setCacheBudget(n, bytes)` / `PF.cacheStats()` | 站场缓存预算（默认 6 站 / 360MB）与统计 |
+| `PF.dispose()` | 受保护释放入口（见上） |
+
+## 影响面
+
+- 改 `viewer/pf-app.js`：影响编辑器与展示端查看器（同文件）；查看器影响宿主 `js/app.js` 的 `pf-viewer-*` 消息处理、加载层/HUD 收起、相机推进。
+- `tools/check_static.mjs` 对 `viewer/pf-app.js` 做语法门禁；`npm run smoke/detail` 与 `dist/` 打包（`viewer/**/*` 进包）会加载本模块。
+- 资源归属规则一旦放松（例如把共享 `MAT.*` 或 `markMatCache` 当作自建释放）会出现黑模/丢贴图：新增自建材质/贴图时必须显式打 `userData.ownMaterial = true`，新增共享贴图应加入 `pfIsSharedTex` 判定或走模块级缓存。
+- 主循环启停影响所有依赖"每帧回调"的路径（点云、全息、相机阻尼、环境反射、后处理）：新增此类路径时须在启动前调 `loopSchedule()`。
+
+## 验收方法
+
+```bash
+node tools/check_static.mjs               # 静态门禁（12 JS 语法 + 必需路径）
+node tools/probe_viewer_resources.mjs     # V-02/V-03 验收探针（无头 Edge + CDP，约 60~70s；退出码 0 = ok:true）
+node --test                               # 单测（本项目 T-02）
+# 桌面补测（主理人统一跑，Electron 单实例锁）：
+#   npm run verify；以及 Content/*.pkg / *.res 交付路径的 20 次切站资源计数复测
+```
+
+`tools/probe_viewer_resources.mjs` 口径：
+
+1. 无头 Edge 打开 `file:///<repo>/index.html`，等 `__dtApp.bootDone() && viewerReady()`，确认查看器 `body.viewer`；
+2. 等 `window.__pfPreloadDone`（6 站后台预构建/淘汰稳定），期间锁定 `__pfSetQuality(2)` 避免自适应降档干扰资源计数；
+3. 阶段 1：`gotoStation` dk→pj→zx→dk 取 baseline；阶段 2：默认缓存预算连切 20 次（dk→pj→zx…）；阶段 3：`PF.setCacheBudget(1)` 强制淘汰后连切 20 次，并恢复预算 6；阶段 4：0/1/2 档逐档采样 + `'auto'`，再暂停（等全息播完后发 `pf-viewer-pause`，检查 `running=false` 且 `renderer.info.render.frame` 停增）→ 恢复（`pf-viewer-resume`）；
+4. 输出单个 JSON（`ok`、`reasons`、各阶段原始数字、`errors`、`elapsedMs`），`ok=false` 退出码 1。
+
+## 本次验收原始数字摘要（2026-12-23，本机无头 Edge / SwiftShader，1600×900，dsf=1）
+
+| 项 | 改前（基线 1ccc680） | 改后 |
+|---|---|---|
+| 阶段 2（默认预算 20 次切站）geos / texs | 936 / 55，同站漂移 0 / 0 | 936 / 45，同站漂移 0 / 0 |
+| 阶段 3（预算=1 强制淘汰 20 次切站）同站首末漂移 | geos 0；**texs +24（pj/zx）、+20（dk）** —— 每次重建固定泄漏 4 张自建 CanvasTexture | geos 0；**texs 0**（pj 221/42、zx 179/41、dk 313/44 三站 20 次切站逐次一致） |
+| 阶段 3 序列（示例） | pj 56→60→64…→80（单调增） | pj 42 / zx 41 / dk 44 循环不变 |
+| 画质矩阵（0/1/2） | 钩子缺失（`__pfSetQuality` 不存在） | 0：dpr 0.8、ao/ssr/bloom/fxaa false、shadow 1024、canvas 1280×720；1：dpr 1、ao true、ssr false、bloom/fxaa true、shadow 2048、canvas 1600×900；2：dpr 1、ssr true、shadow 4096、canvas 1600×900（dsf=1 下 1/2 档 dpr 上限都命中 1） |
+| `__pfSetQuality('auto')` | — | `auto:true` |
+| 暂停（`pf-viewer-pause`） | `running` 无钩子；340ms 内 `renderer.info.render.frame` **+315**（rAF 未停） | `running:false`、`paused:true`、暂停 340ms 内 frame **+0** |
+| 恢复（`pf-viewer-resume`） | — | `running:true`、`paused:false`、400ms 内 frame +375 |
+| 错误 | exceptions 0 / console.error 0 | exceptions 0 / console.error 0（warnings 4 条为 three 着色器编译提示，改前同样存在） |
+| 探针耗时 | 58.5s | 61.3s |
+| 编辑器模式回归（无头直开 `管道程序化建模工具.html`，`PF.demo()` + 3×`PF.rebuild()`） | — | geos 498 / texs 37 三次重建不变；`PF.dispose()` true→false；console error 0 |
+
+> 说明：headless 下无 `gt-res://` 协议，站点走演示程序化构建（与浏览器预览一致）；**`Content/*.pkg / *.res` 交付路径的 20 次切站由主理人在 Electron 中补测**。headless 由软件光栅承担，绝对 FPS 不作门槛，只记录；`renderer.info.render.frame` 为 `renderer.render()` 调用计数（非物理帧率）。
+
+## 已知折中与边界
+
+- MSAA 4x 固定（运行期不改，避免重建 RT 抖动）；降档靠 dpr + pass 裁剪。
+- 阴影分档通过重建 `shadow.map` 实现：切档瞬间有一帧阴影贴图重建开销（实测无 console 错误，阴影正常）。
+- 自适应升档阈值 `<18ms` 在 60Hz 垂直同步下很难触发（保留原设计，避免"一降到底/反复横跳"）。
+- 资源释放只覆盖"几何 + `ownMaterial` 材质/贴图"；共享材质/贴图由模块级生命周期持有（进程退出/`PF.dispose` 时随上下文释放）。
+- 后台预热在暂停态重新启动（宿主返回总览后继续预热），暂停期间若有预热批渲染，`renderer.info.render.frame` 会因预热批的同步 `renderer.render` 增长 —— 这是既有预热设计，不是主循环恢复。
+
+## 变更记录
+
+| 日期 | 提交 | 变更 |
+|---|---|---|
+| 2026-12-23 | （V-02/V-03，待主理人提交） | 统一资源归属释放 `disposeOwnedTree`（`clearGroup`/`removeWorldSel`/`disposeStationCache`/`discardBuildGroups`/`PF.dispose` + `pagehide`）；画质降级矩阵（dpr/AO/SSR/Bloom/FXAA/阴影分档 + `postRender` 门控 + `setShadowQuality`）；主循环 `loopSchedule/loopStop`（暂停/隐藏停 rAF）；环境反射重拍节流 800ms→2000ms；诊断钩子 `__pfQualityInfo`/`__pfSetQuality`；新增验收探针 `tools/probe_viewer_resources.mjs`；新增本模块文档 |
