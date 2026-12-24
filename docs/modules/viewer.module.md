@@ -4,21 +4,21 @@
 
 ## 职责
 
-`viewer.html`（展示端只读入口，静态 `body.viewer`，仅加载查看器必需脚本）+ `管道程序化建模工具.html` + `viewer/pf-app.js`：管道/设备/阀门的程序化三维建模与编辑（Canvas 交互不在此页，编辑器为 Three.js 场景）以及展示端只读查看器（`?viewer=1`）。宿主 iframe/webview 现统一加载 `viewer.html`；编辑器入口保留完整 DOM 与 pako/utif/fbx-loader/ui-v2/v3/shot/audit 脚本并通过 `?viewer=1` 兼容旧链接。
+`viewer.html`（展示端只读入口，静态 `body.viewer`，仅加载查看器必需脚本与旧 `.res` 回退所需的 pako/utif/fbx-loader）+ `管道程序化建模工具.html` + `viewer/pf-app.js`：管道/设备/阀门的程序化三维建模与编辑（Canvas 交互不在此页，编辑器为 Three.js 场景）以及展示端只读查看器（`?viewer=1`）。宿主 iframe/webview 现统一加载 `viewer.html`；编辑器入口保留完整 DOM 与 ui-v2/v3/shot/audit 脚本并通过 `?viewer=1` 兼容旧链接。
 
 - 负责：Three.js 场景与渲染管线（白昼天空/日光阴影/PBR/IBL/后处理链）、程序化站场构建与全息生成转场、站场缓存与后台预热、自适应画质与降级矩阵、资源归属与释放、编辑态项目/模型库/发布、只读查看器（`VIEWER=true`）的切站/暂停/主题/相机控制。
 - **不负责**：宿主展示端（`index.html`/`js/*`/`css/*`，属 MOD-RENDERER）、桌面主进程与 preload（`desktop/*`，属 MOD-DESKTOP）、构建与验收脚本（`tools/*` 主体，属 MOD-BUILD）、`station-data.js` 数据口径、几何算法/格式解析（后端边界）。
 
 ## 入口与脚本加载顺序
 
-`viewer.html`（`<body class="viewer">` 固定只读模式；`pf-app.js` 以 `document.body.classList.contains('viewer')` 得出 `VIEWER`，加载 station-data / three / sky / 4 个 parts / meshopt_decoder / GLTFLoader / station-machine / pf-app / ui-v1，不加载编辑器 DOM 与 pako/utif/fbx-loader/ui-v2/ui-v3/shot/audit；保留最小隐藏占位节点满足只读路径通用函数）。编辑器入口 `管道程序化建模工具.html` 仍按以下顺序加载全局脚本（无构建层）：
+`viewer.html`（`<body class="viewer">` 固定只读模式；`pf-app.js` 以 `document.body.classList.contains('viewer')` 得出 `VIEWER`，加载 station-data / three / pako / utif / fbx-loader / sky / 4 个 parts / meshopt_decoder / GLTFLoader / station-machine / pf-app / ui-v1，不加载编辑器 DOM 与 ui-v2/ui-v3/shot/audit；保留最小隐藏占位节点满足只读路径通用函数）。pako/utif/fbx-loader 必须保留：旧 `.res` 回退路径与 `export_station_glb.mjs` 强制旧路径导出都依赖 FBX 解析，跳过会导致外置模型/贴图静默丢失。编辑器入口 `管道程序化建模工具.html` 仍按以下顺序加载全局脚本（无构建层）：
 
 1. `viewer/three.min.js`（r149 全局 `THREE`）
-2. `viewer/pako.js`、`viewer/utif.js`、`viewer/fbx-loader.js`（仅编辑器模式注入；`?viewer=1` 查看器不加载）
+2. `viewer/pako.js`、`viewer/utif.js`、`viewer/fbx-loader.js`（编辑器与查看器均加载，供旧 `.res`/FBX 回退与源 GLB 导出）
 3. `viewer/sky.js`（Preetham 天空）
 5. `viewer/parts/geo-basic.js` → `geo-path.js` → `geo-vessel.js` → `geo-ladder.js`（V-05 第一批：`pf-app.js` 的纯几何工厂，挂 `window.PF_PARTS.<key>`；**必须在此处、`pf-app.js` 之前同步加载**，顺序有依赖：`geo-basic` 先于 `geo-path`/`geo-ladder`）
 6. `viewer/pf-app.js`（主程序，单一 IIFE；编辑器与查看器共用；IIFE 顶部把 parts 导出解构成同名局部标识符）
-7. `viewer/ui-v1.js`（查看器增强）；`ui-v2.js`、`ui-v3.js`、`shot-mode.js`、`audit-mode.js` 仅编辑器模式注入，`?viewer=1` 跳过以缩短启动
+7. `viewer/ui-v1.js`（查看器增强）；`ui-v2.js`、`ui-v3.js`、`shot-mode.js`、`audit-mode.js` 仅编辑器模式加载，`?viewer=1` 跳过以缩短启动
 
 运行时对外全局对象是 `window.PF`（编辑器 + 查看器共用），诊断钩子为 `window.__pf*`（见下节）；**`PF_PARTS` 为 parts→pf-app 的私有装配命名空间，非对外 API，第三方/宿主不得依赖；对外契约仍只有 `window.PF`**（`window.PF_PARTS` 仅用于 `viewer/parts/*.js` 向 `pf-app.js` 单向传函数引用）。展示端以 `<iframe id="modelFrame">`（浏览器）或 `<webview id="modelFrame">`（Electron，`viewer-preload.js`）加载 `viewer.html?...&viewer=1`。
 
@@ -197,7 +197,7 @@ node --test                               # 单测（本项目 T-02）
 |---|---|---|
 | 2026-12-23 | （V-02/V-03，第三轮已提交 f485b79） | 统一资源归属释放 `disposeOwnedTree`（`clearGroup`/`removeWorldSel`/`disposeStationCache`/`discardBuildGroups`/`PF.dispose` + `pagehide`）；画质降级矩阵（dpr/AO/SSR/Bloom/FXAA/阴影分档 + `postRender` 门控 + `setShadowQuality`）；主循环 `loopSchedule/loopStop`（暂停/隐藏停 rAF）；环境反射重拍节流 800ms→2000ms；诊断钩子 `__pfQualityInfo`/`__pfSetQuality`；新增验收探针 `tools/probe_viewer_resources.mjs`；新增本模块文档 |
 | 2026-12-23 | 修复外部模型站加载不稳定 | 站场缓存字节预算 360MB→768MB：实测三站外部模型（ZX-04 / WZ-05 / PJ-03）合计已占 ~358MB（若计入演示站共 ~718MB），旧预算下常驻站互相淘汰，进站反复重解 20~70MB 资源包；`__pfNextPaint` 兜底 80ms→20ms（WebView 未显示/后台节流时 rAF 不回调，分片预热每片空等 80ms，ZX-04 共 44 片被拖到 ~4s） |
-| 2026-12-24 | GLB 导出修正 | `buildStationGLB` 按源材质 `m.side === THREE.DoubleSide` 导出 `doubleSided`（缺失 side 维持 true），只读 PF 门面暴露 `buildStationGLB` 修复 `export_station_glb` 导出；实测源 GLB 导出成功（doubleSided 计数 PJ 2/5、ZX 7/42、WZ 4/6），Content 重导待确认 |
+| 2026-12-24 | GLB 导出修正与 Content 重导 | `buildStationGLB` 按源材质 `m.side === THREE.DoubleSide` 导出 `doubleSided`（缺失 side 维持 true），只读 PF 门面暴露 `buildStationGLB` 修复 `export_station_glb` 导出；两入口恢复加载 pako/utif/fbx-loader，修复查看器裁剪脚本后旧 `.res` FBX 模型静默丢失（重导曾跌至 PJ 5 材质/0 贴图、WZ 5374 三角面）；修正后源 GLB PJ 29 材质/14 贴图、ZX 42 材质/5 贴图（相同绿化树共享叶面贴图，去重 1 材质/1 贴图）、WZ 77 材质/16 贴图；Content 重导 PJ-03 5.99MB/29 draw、ZX-04 11.66MB/40 draw、WZ-05 8.32MB/77 draw，`pkg.assets` 与 `manifest.json` 同步，旧 GLB 备份于 `artifacts/glb_backup_20261224/` |
 | 2026-12-24 | P2 桥接拆分 | 新增 `viewer/state/viewer-bridge.js`（`DT_VIEWER.ViewerBridge`：主题白名单/宿主来源校验/pf-* 指令解析/insets 净化/回传通道选择），`pf-app.js` 改为委托并保留回退；两个入口在 `pf-app.js` 前加载；`SOURCE_FILES` 34→35、静态门禁 28 JS 文件、单测 162 项（含 viewer-bridge 4 项） |
 | 2026-12-24 | 瓦片预热上移 | `js/tiles/scheduler.js` 新增纯函数 `stationWarmJobs`（站点周边地面 z15/z12 + 高程 z11/z13 预热清单，越界裁剪，支持自定义配置/tile），`js/app.js` 的 `warmStationTiles` 改为委托；`tile-scheduler` 单测 16 项、全套 149 项 PASS |
 | 2026-12-24 | P2 调试面拆分 | 新增 `viewer/state/viewer-diag.js`（`DT_VIEWER.ViewerDiag`：错误环形缓冲/全局采集、只读 PF 门面、`__pfDiag` 诊断聚合），`viewer/pf-app.js` 改为委托该模块，`viewer.html` 与 `管道程序化建模工具.html` 在 `pf-app.js` 前加载；`SOURCE_FILES` 31→32、静态门禁 25 JS 文件、单测 147 项（含 viewer-diag 5 项） |

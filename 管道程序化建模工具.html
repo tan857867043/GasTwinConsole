@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval' 'sha256-byazmvkqB1NIoPOzOqmfRUSmCUXQpAZ3MMqMiGWkeKo=' 'sha256-SXZN/rOG7br+Qmvirq+oEH/N2smuChhFTpjhoEiFJkU=' 'sha256-uMKCkZGDSWa9otA3wj+YL+Ov6INObAbx0i0pExRqkoU='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: gt-res:; media-src 'self' blob:; font-src 'self' data:; connect-src 'self' gt-res: blob: data:; worker-src 'self' blob:; frame-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval' 'sha256-byazmvkqB1NIoPOzOqmfRUSmCUXQpAZ3MMqMiGWkeKo=' 'sha256-uMKCkZGDSWa9otA3wj+YL+Ov6INObAbx0i0pExRqkoU='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: gt-res:; media-src 'self' blob:; font-src 'self' data:; connect-src 'self' gt-res: blob: data:; worker-src 'self' blob:; frame-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
 <title>管道程序化建模工具 · Pipe Forge</title>
 <link rel="stylesheet" href="css/viewer.css?v=20261222o">
 </head>
@@ -586,14 +586,9 @@
 <!-- 站场地形影像已停用（模型由管道编辑工具制作）。如要恢复地形，取消下面这行注释并在 viewer 初始化/切站处恢复 applyTerrain() 调用。 -->
 <!-- <script src="tiles/dem/all.js"></script> -->
 <script src="viewer/three.min.js?v=20261222o"></script>
-<script>
-(function () {
-  if (new URLSearchParams(location.search).get('viewer') === '1') return;
-  ['viewer/pako.js?v=20261222o', 'viewer/utif.js?v=20261222o', 'viewer/fbx-loader.js?v=20261222o'].forEach(function (src) {
-    document.write('<script src="' + src + '"><\/script>');
-  });
-})();
-</script>
+<script src="viewer/pako.js?v=20261222o"></script>
+<script src="viewer/utif.js?v=20261222o"></script>
+<script src="viewer/fbx-loader.js?v=20261222o"></script>
 <script src="viewer/sky.js?v=20261222o"></script>
 <!-- V-05 拆分：pf-app.js 的纯几何工厂（只依赖 THREE 与入参），必须在本页主程序之前同步加载；顺序有依赖：geo-basic → geo-path/geo-ladder -->
 <script src="viewer/parts/geo-basic.js?v=20261222o"></script>

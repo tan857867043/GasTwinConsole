@@ -19,8 +19,8 @@
       "complete": true,
       "pkg": {
         "name": "PJ-03.pkg",
-        "size": 187359,
-        "sha256": "ae52b1f436192c81326bed8fbe00becb5b07a86469274bb8c2bb3e62abc16a49"
+        "size": 187358,
+        "sha256": "68ed5c8a1b754f41abd85019d2093b62ece486d1c253c2b5c4ceafa9aae205f5"
       },
       "res": {
         "name": "PJ-03.res",
@@ -29,8 +29,8 @@
       },
       "glb": {
         "name": "PJ-03.glb",
-        "size": 6282320,
-        "sha256": "1b261f7062415a128f5f4dabc7f7112f70795cf5f75e22a9088584b5b741556b"
+        "size": 6282264,
+        "sha256": "d04d7a60cec7393aca593e7d2061518e18baffd2bee76d182f3142aa14df85a3"
       }
     },
     {
@@ -39,7 +39,7 @@
       "pkg": {
         "name": "ZX-04.pkg",
         "size": 258725,
-        "sha256": "e447a73e2ac1ae854845cd4205b65a38c4839a706edbce2e5683ab196cabe902"
+        "sha256": "9a3385c706defbacb342391b8df3f6b32a6939daba4017985e69dddf58f13eea"
       },
       "res": {
         "name": "ZX-04.res",
@@ -48,8 +48,8 @@
       },
       "glb": {
         "name": "ZX-04.glb",
-        "size": 12258092,
-        "sha256": "29c619faea0f778c7da39ce89f5e1ee7fa59600581bc63d390e4fe8d8dc51567"
+        "size": 12226524,
+        "sha256": "a85c6c6626993e18aa6eae6397e205c9db95d041e1a18a2f3a1f9a3d6495dd51"
       }
     },
     {
@@ -57,8 +57,8 @@
       "complete": true,
       "pkg": {
         "name": "WZ-05.pkg",
-        "size": 195799,
-        "sha256": "c512570e9ca4f2c51e41b806681af6d89f39c2c64ce7662dca265452d0688638"
+        "size": 195798,
+        "sha256": "92f0303fa2712e72dad0744c5062f89b41588b7744f2e8e6e82da0f44cfe27e4"
       },
       "res": {
         "name": "WZ-05.res",
@@ -67,8 +67,8 @@
       },
       "glb": {
         "name": "WZ-05.glb",
-        "size": 8727796,
-        "sha256": "c74e10493faa8a41e5bbebd8b41a4e9c156c0684c66db2205a460871f3379720"
+        "size": 8727760,
+        "sha256": "04c8e64f81d453bc2cf819ca70a148ad609e5d954367405f8ae2c67eb2c3220d"
       }
     },
     {
@@ -84,12 +84,12 @@
     "WP-06"
   ],
   "assets": {
-    "generatedAt": "2026-12-23T14:26:31.680Z",
+    "generatedAt": "2026-12-24T02:00:23.486Z",
     "pipeline": "editor-GLB → dedup/instance/join/prune → WebP(<=2K) → meshopt",
     "PJ-03": {
       "name": "PJ-03.glb",
-      "bytes": 6282320,
-      "sha256": "1b261f7062415a128f5f4dabc7f7112f70795cf5f75e22a9088584b5b741556b",
+      "bytes": 6282264,
+      "sha256": "d04d7a60cec7393aca593e7d2061518e18baffd2bee76d182f3142aa14df85a3",
       "triangles": 129740,
       "drawCalls": 29,
       "textures": 14,
@@ -105,16 +105,16 @@
         "KHR_mesh_quantization"
       ],
       "alerts": [],
-      "sourceBytes": 39627136,
-      "sourceSha256": "1927013021975e9ad1d754d81bf7235541cce00656920ebc29f96de58b5ead54"
+      "sourceBytes": 39627140,
+      "sourceSha256": "ee1cdddb9aaeab00a4e6dcac836a27fc37c4a0864eb332debc7e4ced3061865f"
     },
     "ZX-04": {
       "name": "ZX-04.glb",
-      "bytes": 12258092,
-      "sha256": "29c619faea0f778c7da39ce89f5e1ee7fa59600581bc63d390e4fe8d8dc51567",
+      "bytes": 12226524,
+      "sha256": "a85c6c6626993e18aa6eae6397e205c9db95d041e1a18a2f3a1f9a3d6495dd51",
       "triangles": 479164,
-      "drawCalls": 41,
-      "textures": 6,
+      "drawCalls": 40,
+      "textures": 5,
       "maxTex": 512,
       "extensionsUsed": [
         "EXT_meshopt_compression",
@@ -127,13 +127,13 @@
         "KHR_mesh_quantization"
       ],
       "alerts": [],
-      "sourceBytes": 42300528,
-      "sourceSha256": "defa67795c71b18481b53e88220522c3d2cadfa48e152d7b291e445de0aa556e"
+      "sourceBytes": 42106544,
+      "sourceSha256": "1627e85feabe4576e9ad3859243fd48cc3cc2556944f3e2666fb7866eba3ffa1"
     },
     "WZ-05": {
       "name": "WZ-05.glb",
-      "bytes": 8727796,
-      "sha256": "c74e10493faa8a41e5bbebd8b41a4e9c156c0684c66db2205a460871f3379720",
+      "bytes": 8727760,
+      "sha256": "04c8e64f81d453bc2cf819ca70a148ad609e5d954367405f8ae2c67eb2c3220d",
       "triangles": 223744,
       "drawCalls": 77,
       "textures": 16,
@@ -149,8 +149,8 @@
         "KHR_mesh_quantization"
       ],
       "alerts": [],
-      "sourceBytes": 42140856,
-      "sourceSha256": "a05870a61d889704a2baa365ebf7f97b9b3987034e942c81c80ea5ce88e7da92"
+      "sourceBytes": 42140860,
+      "sourceSha256": "b020a043504d7eb4fc54942977054a1413038d0ed9a3b71117b04bc695c4a52f"
     }
   }
 }
