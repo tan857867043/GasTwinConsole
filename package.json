@@ -9,6 +9,7 @@
   "author": "GasTwin",
   "scripts": {
     "start": "electron .",
+    "prestart": "node tools/gen_content_manifest.mjs --if-changed",
     "check": "node tools/check_static.mjs",
     "smoke": "electron . --smoke-test",
     "detail": "electron . --detail-test",
@@ -17,6 +18,9 @@
     "verify:shots": "node tools/verify_shots.mjs",
     "test:unit": "node --test",
     "manifest": "node tools/gen_content_manifest.mjs",
+    "assets:export": "node tools/assets/export_station_glb.mjs",
+    "assets:convert": "node tools/assets/convert_stations.mjs",
+    "assets:rebuild": "node tools/assets/export_station_glb.mjs && node tools/assets/convert_stations.mjs",
     "verify:release": "node tools/verify_release.mjs",
     "clean": "node tools/clean.mjs",
     "pack": "electron-builder --dir",

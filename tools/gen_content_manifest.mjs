@@ -130,20 +130,38 @@ function isMainModule() {
   } catch (e) { return false; }
 }
 
+function comparableManifest(m) {
+  const c = JSON.parse(JSON.stringify(m || {}));
+  delete c.generatedAt;
+  if (c.assets) delete c.assets.generatedAt;
+  return JSON.stringify(c);
+}
+
 if (isMainModule()) {
   try {
     let dir = path.join(ROOT, 'Content');
+    let ifChanged = false;
     for (let i = 2; i < process.argv.length; i++) {
       const a = process.argv[i];
       if (a === '--dir') dir = path.resolve(process.argv[++i] || '');
       else if (a.startsWith('--dir=')) dir = path.resolve(a.slice(6));
+      else if (a === '--if-changed') ifChanged = true;
     }
     if (!fs.existsSync(dir) || !fs.statSync(dir).isDirectory()) {
       console.error('[manifest] 目录不存在：' + dir);
       process.exit(1);
     }
     const m = buildManifest(dir);
-    const { file } = writeManifest(dir, m);
+    const file = path.join(dir, 'manifest.json');
+    if (ifChanged && fs.existsSync(file)) {
+      let prev = null;
+      try { prev = JSON.parse(fs.readFileSync(file, 'utf8')); } catch (e) {}
+      if (prev && comparableManifest(prev) === comparableManifest(m)) {
+        console.log('[manifest] 无变化，跳过写入 ' + file);
+        process.exit(0);
+      }
+    }
+    writeManifest(dir, m);
     const ok = m.stations.filter(s => s.complete).map(s => s.code);
     console.log('[manifest] 写入 ' + file);
     console.log('[manifest] 站场 ' + m.stations.length + ' · 齐全 ' + ok.length + ' [' + ok.join(', ') + ']' +
